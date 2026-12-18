@@ -96,6 +96,7 @@ start:
     sta frame_count
     sta ntsc_frame
     sta flip_req
+    sta DL_COUNT            ; build_view's first pass only scans (src/project.asm)
     lda #4
     sta back_off            ; drawing goes to VIEW_B first, VIEW_A is shown
     lda #D018_A
@@ -125,6 +126,7 @@ start:
     jsr detect_video
     jsr mul_init
     jsr world_init
+    jsr pm_init
     lda #SELFTEST
     beq no_selftest
     jsr run_selftest
@@ -163,6 +165,7 @@ ml_cap:
     lda ml_in
     sta ticks_out
     jsr read_input
+    jsr pass_meter          ; HUD frame meter and histogram (src/hud.asm)
 ml_tick:
     jsr update_player
     dec ml_n
@@ -231,6 +234,7 @@ cc_def:
     .include "src/irq.asm"
     .include "src/input.asm"
     .include "src/world.asm"
+    .include "src/collide.asm"
     .include "src/project.asm"
     .include "src/view.asm"
     .include "src/hud.asm"
@@ -239,6 +243,7 @@ cc_def:
     .include "src/sintab.inc"
     .include "src/hashtab.inc"
     .include "src/viewtab.inc"
+    .include "src/colltab.inc"
 
 ; variables
 heading:

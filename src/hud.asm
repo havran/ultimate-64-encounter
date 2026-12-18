@@ -144,6 +144,137 @@ hd_number:
     ora #$30
     rts
 
+; Frame meter (M1.5), row 22: "F n" frames the last pass took (pass start to
+; pass start, in video frames: 1/50 s PAL, 1/60 s NTSC; capped at 9 on screen),
+; "W n" worst value of the last 50 logic ticks (one second), "PASS/S nn" passes
+; in the last 50 logic ticks. pass_meter runs once per pass, right after
+; read_input (ml_n = logic ticks this pass covers). Cost: about 55 cycles for
+; the meter (estimate), +65 for the histogram below (estimate); once a second
+; +130.
+; Histogram (permanent, debug): per input class (0 idle, 1 up/down only,
+; 2 left/right only, 3 both) 8 bins = frames per pass 0..6, 7 = 7 or more,
+; 16 bit counters at HIST_LO / HIST_HI (index class*8 + bin), and per class the
+; sum of frames at FS_LO / FS_HI. Read with guest_memory_read, see
+; docs/PERFORMANCE.md.
+HIST_LO = $c680         ; 32 bytes
+HIST_HI = $c6a0         ; 32 bytes
+FS_LO = $c6c0           ; 4 bytes
+FS_HI = $c6c4           ; 4 bytes
+MET_ROW = SCREEN+22*40
+MET_F_COL = 4
+MET_W_COL = 9
+MET_RATE_COL = 19
+
+; Clears the histogram and the frame sums (RAM at power-on is not zero).
+pm_init:
+    lda #0
+    ldx #$47                ; $c680-$c6c7
+pi_loop:
+    sta HIST_LO,x
+    dex
+    bpl pi_loop
+    rts
+
+pass_meter:
+    lda frame_count
+    tax
+    sec
+    sbc pm_last
+    stx pm_last
+    sta pm_f
+    cmp pm_worst
+    bcc pm_noworst
+    sta pm_worst
+pm_noworst:
+    cmp #10                 ; F digit, capped at 9
+    bcc pm_fdig
+    lda #9
+pm_fdig:
+    ora #$30
+    sta MET_ROW+MET_F_COL
+    lda joy                 ; histogram: input class and frames-per-pass bin
+    and #$0f
+    tay
+    lda cls_tab,y
+    sta pm_cls
+    asl
+    asl
+    asl
+    sta pm_base
+    lda pm_f
+    cmp #8
+    bcc pm_bin
+    lda #7
+pm_bin:
+    clc
+    adc pm_base
+    tax
+    inc HIST_LO,x
+    bne pm_h_ok
+    inc HIST_HI,x
+pm_h_ok:
+    ldx pm_cls
+    lda FS_LO,x
+    clc
+    adc pm_f
+    sta FS_LO,x
+    bcc pm_fs_ok
+    inc FS_HI,x
+pm_fs_ok:
+    inc pm_passes
+    lda pm_tacc             ; one second = 50 logic ticks
+    clc
+    adc ml_n
+    sta pm_tacc
+    cmp #50
+    bcc pm_ret
+    sbc #50
+    sta pm_tacc
+    lda pm_worst            ; window done: show worst and passes
+    cmp #10
+    bcc pm_wdig
+    lda #9
+pm_wdig:
+    ora #$30
+    sta MET_ROW+MET_W_COL
+    lda #0
+    sta pm_worst
+    lda pm_passes
+    ldx #0
+    stx pm_passes
+    ldx #$30
+pm_tens:
+    cmp #10
+    bcc pm_ones
+    sbc #10
+    inx
+    bne pm_tens
+pm_ones:
+    ora #$30
+    sta MET_ROW+MET_RATE_COL+1
+    stx MET_ROW+MET_RATE_COL
+pm_ret:
+    rts
+
+; joy & $0f (bits 0 up, 1 down, 2 left, 3 right, active low) -> class
+cls_tab:
+    .byte 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3, 2, 1, 1, 1, 0
+
+pm_last:
+    .byte 0
+pm_f:
+    .byte 0
+pm_worst:
+    .byte 0
+pm_cls:
+    .byte 0
+pm_base:
+    .byte 0
+pm_passes:
+    .byte 0
+pm_tacc:
+    .byte 0
+
 txt_color:
     .byte 0
 
@@ -171,6 +302,18 @@ text_table:
     .word SCREEN+21*40+35
     .byte 7
     .text "P $"
+    .byte 0
+    .word SCREEN+22*40+2
+    .byte 7
+    .text "F"
+    .byte 0
+    .word SCREEN+22*40+7
+    .byte 7
+    .text "W"
+    .byte 0
+    .word SCREEN+22*40+12
+    .byte 7
+    .text "PASS/S"
     .byte 0
     .word SCREEN+23*40+2
     .byte 1             ; HUD colours stay below 8: hires cells in multicolour mode

@@ -124,7 +124,22 @@ V_PH = $21              ; 2 bytes, pointer to a high-byte table page
 V_NP = $23
 V_NN = $24
 
+; The pillar scan (a cell crossing) and the rest of the pass (heading tables,
+; projection) never share a pass (M1.5): a pass that crosses a cell only
+; rescans and leaves the draw list of the previous pass in place (it is drawn
+; once more, 1/50 s stale); the next pass does the tables and the projection.
+; Before: scan + tables + projection in one pass (worst about 2 frames, 3 when
+; both fell together); after: see docs/PERFORMANCE.md.
 build_view:
+    lda PX_H
+    cmp bv_cx
+    bne bv_rescan
+    lda PZ_H
+    cmp bv_cz
+    beq bv_scan_ok
+bv_rescan:
+    jmp bv_scan             ; returns to the caller of build_view
+bv_scan_ok:
     lda heading
     cmp bv_head
     beq bv_tab_ok
@@ -136,15 +151,6 @@ build_view:
     sta V_COS
     jsr bv_build_tables
 bv_tab_ok:
-    lda PX_H
-    cmp bv_cx
-    bne bv_rescan
-    lda PZ_H
-    cmp bv_cz
-    beq bv_scan_ok
-bv_rescan:
-    jsr bv_scan
-bv_scan_ok:
     lda #0
     sta DL_COUNT
     sta V_I

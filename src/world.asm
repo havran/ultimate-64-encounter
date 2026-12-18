@@ -67,6 +67,7 @@ world_init:
     sta PZ_F
     sta HEAD_F
     sta heading
+    sta COLL_FLASH
     lda #<START_POS
     sta PX_L
     sta PZ_L
@@ -77,6 +78,10 @@ world_init:
 
 ; Once per logic tick, after read_input has set "joy" (active low).
 update_player:
+    lda COLL_FLASH      ; contact cue counts down in logic ticks (src/collide.asm)
+    beq up_no_flash
+    dec COLL_FLASH
+up_no_flash:
     lda joy
     and #$04
     bne up_no_left
@@ -109,6 +114,12 @@ up_no_fwd:
     lda #256-BACK_SPEED
 up_move:
     sta up_speed
+    ldx #5              ; position before the move, for collide's revert
+up_save:
+    lda PX_F,x
+    sta OLD_PX_F,x
+    dex
+    bpl up_save
     ldx heading
     lda sin_table,x
     sta MUL_A
@@ -123,6 +134,7 @@ up_move:
     jsr mul_s8
     ldx #3
     jsr add_move        ; Z += cos * speed
+    jmp collide         ; push out of pillars (src/collide.asm), returns to the caller
 up_done:
     rts
 

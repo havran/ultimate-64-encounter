@@ -90,7 +90,14 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
   (`127.0.0.1:8091`) to use Run on C64U against it, and the `ue2-mcp.exe` MCP server from this
   project.
 
-## Memory map (M0)
-- `$0801` BASIC stub, code and data follow.
-- `$0400` screen, ROM charset, `$01 = $35`, own vectors at `$fffa-$ffff`.
-- Zero page `$f7-$fe`.
+## Memory map (M1)
+- `$01 = $35` (BASIC and KERNAL out), own vectors at `$fffa-$ffff`, VIC bank 0.
+- `$0801` BASIC stub, code and data follow (about 4.4 KB, must stay below `$3000`).
+- `$0400` HUD/title screen; `$3000` / `$3400` view screens (double buffer); `$3800` RAM
+  charset (ROM copy plus pillar characters `$e0-$e2`). Colour RAM written once at start.
+- `$c000-$c3ff` multiply tables, `$c400-$c60f` self-test output, `$c610-$c66f` draw list,
+  `$c680-$c6c7` frame-meter histogram, `$c700-$c7ff` pillar cache, `$c800-$cfff` product
+  tables.
+- Zero page: `$02-$27` view, `$28-$46` collision, `$e0-$ef` player and `pillar_at`,
+  `$f0-$f4` multiply, `$f7-$fe` text/screen pointers. Free: `$47-$df`.
+- Symbols are case-insensitive in the assembler: a constant may not share a name with a label.

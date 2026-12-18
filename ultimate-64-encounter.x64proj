@@ -269,6 +269,26 @@
       "metadata": {}
     },
     {
+      "fileId": "b6edfef2-0c9d-46af-9d82-e2a71267b59b",
+      "path": "src/collide.asm",
+      "name": "collide.asm",
+      "storagePath": "src/collide.asm",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
+      "fileId": "f22cecc9-6643-4c89-82cb-9cd28918b82c",
+      "path": "src/colltab.inc",
+      "name": "colltab.inc",
+      "storagePath": "src/colltab.inc",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
       "fileId": "a8403a85-daff-403b-89c4-693c08b69c8f",
       "path": "src/hashtab.inc",
       "name": "hashtab.inc",
@@ -391,6 +411,8 @@
   ],
   "folders": [],
   "web64FileOrder": [
+    "b6edfef2-0c9d-46af-9d82-e2a71267b59b",
+    "f22cecc9-6643-4c89-82cb-9cd28918b82c",
     "a8403a85-daff-403b-89c4-693c08b69c8f",
     "72a5cce0-7fce-439e-982f-4ec0f925709f",
     "a8bf030b-053e-4183-95ce-eb45b65699be",
