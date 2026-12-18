@@ -269,6 +269,16 @@
       "metadata": {}
     },
     {
+      "fileId": "a8403a85-daff-403b-89c4-693c08b69c8f",
+      "path": "src/hashtab.inc",
+      "name": "hashtab.inc",
+      "storagePath": "src/hashtab.inc",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
       "fileId": "72a5cce0-7fce-439e-982f-4ec0f925709f",
       "path": "src/hud.asm",
       "name": "hud.asm",
@@ -293,6 +303,36 @@
       "path": "src/irq.asm",
       "name": "irq.asm",
       "storagePath": "src/irq.asm",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
+      "fileId": "8df7c5df-ccc8-4071-9c45-48a95e7896fa",
+      "path": "src/math.asm",
+      "name": "math.asm",
+      "storagePath": "src/math.asm",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
+      "fileId": "17e08c08-8bf1-4368-b059-6191e7243967",
+      "path": "src/project.asm",
+      "name": "project.asm",
+      "storagePath": "src/project.asm",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
+      "fileId": "863aaf23-d0d5-4a47-b8fa-39d05828395a",
+      "path": "src/sintab.inc",
+      "name": "sintab.inc",
+      "storagePath": "src/sintab.inc",
       "kind": "source",
       "payloadKind": "text",
       "metadataAuthority": "record",
@@ -327,16 +367,52 @@
       "payloadKind": "text",
       "metadataAuthority": "record",
       "metadata": {}
+    },
+    {
+      "fileId": "c70b0994-6684-4db6-bd55-d1278da60617",
+      "path": "src/viewtab.inc",
+      "name": "viewtab.inc",
+      "storagePath": "src/viewtab.inc",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
+      "fileId": "a270822d-f215-406c-b355-6f141f051865",
+      "path": "src/world.asm",
+      "name": "world.asm",
+      "storagePath": "src/world.asm",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
     }
   ],
   "folders": [],
   "web64FileOrder": [
+    "a8403a85-daff-403b-89c4-693c08b69c8f",
     "72a5cce0-7fce-439e-982f-4ec0f925709f",
     "a8bf030b-053e-4183-95ce-eb45b65699be",
     "c4171d80-f61f-47e0-9544-370405a9a272",
+    "8df7c5df-ccc8-4071-9c45-48a95e7896fa",
+    "17e08c08-8bf1-4368-b059-6191e7243967",
+    "863aaf23-d0d5-4a47-b8fa-39d05828395a",
     "11e2be6d-a79e-4624-be96-489845e3fe4f",
     "1c2e1739-d1dc-4296-99f3-ef91edcf89ee",
-    "fe7acfe1-2663-4b82-bac0-1d3ec2f5df45"
+    "fe7acfe1-2663-4b82-bac0-1d3ec2f5df45",
+    "c70b0994-6684-4db6-bd55-d1278da60617",
+    "a270822d-f215-406c-b355-6f141f051865"
   ],
-  "extensions": {}
+  "extensions": {
+    "x64.projectTree": {
+      "version": 1,
+      "required": false,
+      "data": {
+        "collapsed": [
+          "src"
+        ]
+      }
+    }
+  }
 }

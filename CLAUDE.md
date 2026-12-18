@@ -46,6 +46,50 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
   project is saved in the IDE (File > Save Project).
 - The keyboard joystick in the IDE is set to Arrows + Ctrl on port 2 (user setting).
 
+## Test machines (in this order)
+1. **X64 IDE** (VICE inside): daily build and test, PAL and NTSC, through MCP.
+2. **ue2emu**: an emulator of the Ultimate 64-II running the real firmware 3.15a. Use it for the
+   whole PRG through the Ultimate's REST API, turbo, REU, Command Interface. Results are
+   **measured (ue2emu)**, not hardware; it runs about 2.5x slower than real time (measured in
+   c64hover), so do not take frame timing from it.
+3. **Real Ultimate 64-II** (firmware 3.15a): the user watches and reports. X64 IDE already
+   knows it as a C64U device (`c64u_devices`, default device, label `Ultimate-64-II-7AEF66`).
+   It is the user's machine: do not run, stop or restore it on it without the user's request.
+
+## ue2emu (Ultimate 64-II emulator)
+- Folder `EMU` = `E:\Retro Gaming\_commodore64_\_emulators_\ue2emu-0.8.0-windows-x86_64`.
+  Its `AI_OVLADANIE.md` (Slovak) describes the MCP server `ue2-mcp.exe`, REST and the control
+  port. `ue2emu.exe run --help` lists every option.
+- Rules: a ue2emu already running belongs to the user (its window, `spustit.bat`, REST on
+  8080): do not close it. Never share its `flash.bin`: copy it for your own instance and delete
+  the copy afterwards. Keep every port on `127.0.0.1` (REST and the control port have no
+  password). Stop only your own instance (control command `quit`, or its process id). Do not
+  run `ue2emu install`.
+- Own headless instance (verified 2026-12-18: boot, `run_prg`, `readmem`, `c64screen`, `png`,
+  `joy`, `quit`), run from `EMU` in the background, with the flash copied to the scratchpad:
+  ```
+  ue2emu.exe run --firmware firmware/update.ue2 --flash <scratch>/flash_claude.bin
+    --roms firmware/roms --net user --hostfwd tcp:127.0.0.1:8091:80
+    --control 127.0.0.1:6411 --headless
+  ```
+  REST answers on `127.0.0.1:8091` within about 6 s (measured).
+- REST (the real Ultimate's API, the same calls work on hardware):
+  - `GET /v1/info`
+  - `POST /v1/runners:run_prg` with the PRG as `application/octet-stream`
+  - `GET /v1/machine:readmem?address=0400&length=16` (address hex, length decimal)
+  - `PUT /v1/configs/<category>/<item>?value=...` (turbo, REU, video mode; not saved to flash)
+  - No screenshots or joystick over REST: use the control port.
+- Control port (`tools/ue2ctl.py "cmd" "cmd" ...`, one TCP line per command, answer ends in
+  `ok` or `error ...`): `wait <ms>` (emulated time), `c64screen` (screen as text), `png <path>`,
+  `joy 2 up+fire 500`, `joy-hold 2 right` / `joy-release 2` (directions joined by `+`, so a
+  true diagonal is possible here, unlike X64 IDE's `input_sequence`), `key <name> [ms]`,
+  `type <text>`, `monitor m 0400 040f`, `quit`.
+- The PRG to send comes from X64 IDE: File > Save Program (licensed export). The IDE's
+  build exists only in memory otherwise.
+- Not tried yet: adding the ue2emu instance to X64 IDE as a C64U device by address
+  (`127.0.0.1:8091`) to use Run on C64U against it, and the `ue2-mcp.exe` MCP server from this
+  project.
+
 ## Memory map (M0)
 - `$0801` BASIC stub, code and data follow.
 - `$0400` screen, ROM charset, `$01 = $35`, own vectors at `$fffa-$ffff`.

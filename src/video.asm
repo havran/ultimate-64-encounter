@@ -23,21 +23,8 @@ vd_store:
     stx video_ntsc
     rts
 
-; Out: carry set = run a logic tick this frame, carry clear = skip it.
-logic_tick:
-    lda video_ntsc
-    beq lt_run
-    inc ntsc_frame
-    lda ntsc_frame
-    cmp #6
-    bne lt_run
-    lda #0
-    sta ntsc_frame
-    clc
-    rts
-lt_run:
-    sec
-    rts
+; The 50 Hz tick itself is counted in irq_hud (src/irq.asm): ticks_in grows
+; once per logic tick, the main loop runs update_player once per pending tick.
 
 ; "PAL" or "NTSC" at the right of the title row.
 VIDEO_LABEL_POS = 0*40+35
@@ -53,7 +40,7 @@ dvl_pal:
     lda pal_text,x
 dvl_store:
     sta SCREEN+VIDEO_LABEL_POS,x
-    lda #15
+    lda #7              ; below 8: hires cell in multicolour mode
     sta COLOR+VIDEO_LABEL_POS,x
     dex
     bpl dvl_loop
