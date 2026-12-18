@@ -22,8 +22,10 @@ with the joystick. See [PLAN.md](PLAN.md) for what comes next.
 The project is made for **[X64 IDE](https://x64ide.com)** 1.2.1.
 
 1. Open `ultimate-64-encounter.x64proj` in X64 IDE.
-2. **Run > Build** (target `main`), then **Run > Run** (F5). The program runs on the IDE's C64.
-3. Joystick in port 2: left/right turn, fire flashes the border.
+2. **Run > Run** (F5) builds target `main` and runs it on the IDE's C64 (launch profile
+   `launch`).
+3. Joystick in port 2: left/right turn, fire flashes the border. In X64 IDE the keyboard
+   joystick is set in **Settings > C64 > Joysticks** (Numpad, or Arrows + Ctrl).
 
 The PRG loads at `$0801` and starts with `RUN` (BASIC stub `10 SYS2061`).
 

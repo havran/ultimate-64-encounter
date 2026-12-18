@@ -1,6 +1,8 @@
 ; Screen setup and HUD text.
 
-HEADING_POS = 21*40+26
+; .text collapses runs of spaces (measured, X64 IDE 1.2.1): one space between
+; words, separate entries for columns.
+HEADING_POS = 21*40+29
 
 clear_screen:
     ldx #0
@@ -101,13 +103,17 @@ txt_color:
     .byte 0
 
 text_table:
-    .word SCREEN+0*40+8
+    .word SCREEN+0*40+9
     .byte 1
-    .text "PROBE VIEW  M0 TEST BED"
+    .text "PROBE VIEW M0 TEST BED"
     .byte 0
     .word SCREEN+21*40+2
     .byte 7
-    .text "SHIELDS 4      HEADING $00"
+    .text "SHIELDS 4"
+    .byte 0
+    .word SCREEN+21*40+20
+    .byte 7
+    .text "HEADING $00"
     .byte 0
     .word SCREEN+23*40+2
     .byte 15

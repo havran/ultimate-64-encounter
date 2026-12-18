@@ -2,7 +2,7 @@
   "kind": "x64.ide.directory-project",
   "version": 2,
   "projectId": "6f0cca20-b88d-4b7b-b917-e53258a4da8e",
-  "name": "",
+  "name": "ultimate-64-encounter",
   "rootFileId": "bbee6c00-497f-4d1d-b89b-4f259893dde1",
   "compatibility": {
     "semanticsId": "sha256:744376472f98917935695776d2a69beee4530162f2ba4ab3138d4376406b6f27",
@@ -16,7 +16,24 @@
       "files": [],
       "disks": [],
       "diskSets": [],
-      "launches": []
+      "launches": [
+        {
+          "version": 1,
+          "id": "launch",
+          "label": "New Launch",
+          "program": {
+            "kind": "target",
+            "targetId": "main"
+          },
+          "machine": {
+            "family": "c64",
+            "video": "pal",
+            "cpu": "standard"
+          },
+          "drives": []
+        }
+      ],
+      "activeLaunchId": "launch"
     },
     "main": {
       "fileName": "main.asm",
@@ -99,7 +116,7 @@
           "inputs": [
             "main.asm"
           ],
-          "entrySymbol": "",
+          "entrySymbol": "start",
           "origin": "$0801",
           "outputName": "ultimate-64-encounter.prg",
           "artifactContribution": "",

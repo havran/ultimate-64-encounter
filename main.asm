@@ -17,7 +17,7 @@ HORIZON_ROW = 11
 HUD_TOP_ROW = 20
 
 ; raster lines (first text row starts at line 51)
-LINE_TOP = 40
+LINE_TOP = 51 + VIEW_TOP_ROW * 8
 LINE_HORIZON = 51 + HORIZON_ROW * 8
 LINE_HUD = 51 + HUD_TOP_ROW * 8
 

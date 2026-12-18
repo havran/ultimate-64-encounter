@@ -57,7 +57,7 @@ Game design: [docs/DESIGN.md](docs/DESIGN.md). Status words used below: **done**
 
 | # | Goal | Status |
 | --- | --- | --- |
-| M0 | Repo, X64 IDE project, raster splits, ring of pillars that turns, HUD text | **done** (builds: 726 bytes, 0 errors; picture not yet checked) |
+| M0 | Repo, X64 IDE project, raster splits, ring of pillars that turns, HUD text | **done** (729 bytes, 0 errors; picture and turning checked in X64 IDE: 1 heading step a frame, 50 steps a second, measured) |
 | M1 | World model: move/turn in 2D, pillar grid hash, view transform, collision with pillars | **next** |
 | M2 | Renderer v2: custom charset with partial edges, double buffer, depth colours; upload to real Ultimate | planned |
 | M3 | Shots with ricochet, one saucer type, enemy shots, shields, radar, warning lights | planned |

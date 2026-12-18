@@ -23,11 +23,20 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
   IDE rewrites the manifest when the developer saves: do not hand-edit it while the IDE has the
   project open. New source files: create them on disk, then in the IDE right-click > Include in
   Project and Save Project (or add them through the MCP `file_create` tool).
-- One build target `main`: PRG, origin `$0801`, root `main.asm`, entry label `start`.
+- One build target `main`: PRG, origin `$0801`, root `main.asm`, entry symbol `start`. The
+  entry symbol must stay set: without it the IDE starts at `$0801` (the BASIC stub bytes), hits
+  `BRK` and the C64 shows `READY.`
+- Run (F5) follows the active launch profile `launch` (runs target `main` on a PAL C64).
 - Assembler: X64 IDE native dialect. `.include "src/..."` paths are relative to the project root.
+  `.text` collapses runs of spaces into one (measured): use separate text entries for columns.
 - The IDE builds in memory; exports (PRG/D64) need an activated licence.
-- MCP: `.mcp.json` starts `x64-mcp.exe`. `help_search` / `help_read` work offline; project,
-  build and run tools need pairing (IDE status bar: MCP > Pair), which needs a licence.
+- MCP: `x64-mcp.exe` is registered for the user and in `.mcp.json`. `help_search` /
+  `help_read` work offline; project, build and run tools need pairing (IDE status bar: MCP >
+  Pair, the user gives the code; the grant lasts some hours). With it: `run`, `frame_capture`
+  to see the C64 picture, `input_sequence` for joystick/keys. Source edits go through
+  `edit_preview` + `edit_apply` (the user allows them in the IDE); they stay unsaved until the
+  project is saved in the IDE (File > Save Project).
+- The keyboard joystick in the IDE is set to Arrows + Ctrl on port 2 (user setting).
 
 ## Memory map (M0)
 - `$0801` BASIC stub, code and data follow.
