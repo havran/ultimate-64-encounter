@@ -20,7 +20,7 @@
         {
           "version": 1,
           "id": "launch",
-          "label": "New Launch",
+          "label": "PAL C64",
           "program": {
             "kind": "target",
             "targetId": "main"
@@ -28,6 +28,21 @@
           "machine": {
             "family": "c64",
             "video": "pal",
+            "cpu": "standard"
+          },
+          "drives": []
+        },
+        {
+          "version": 1,
+          "id": "launch-2",
+          "label": "NTSC C64",
+          "program": {
+            "kind": "target",
+            "targetId": "main"
+          },
+          "machine": {
+            "family": "c64",
+            "video": "ntsc",
             "cpu": "standard"
           },
           "drives": []
@@ -294,6 +309,16 @@
       "metadata": {}
     },
     {
+      "fileId": "1c2e1739-d1dc-4296-99f3-ef91edcf89ee",
+      "path": "src/video.asm",
+      "name": "video.asm",
+      "storagePath": "src/video.asm",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
       "fileId": "fe7acfe1-2663-4b82-bac0-1d3ec2f5df45",
       "path": "src/view.asm",
       "name": "view.asm",
@@ -310,6 +335,7 @@
     "a8bf030b-053e-4183-95ce-eb45b65699be",
     "c4171d80-f61f-47e0-9544-370405a9a272",
     "11e2be6d-a79e-4624-be96-489845e3fe4f",
+    "1c2e1739-d1dc-4296-99f3-ef91edcf89ee",
     "fe7acfe1-2663-4b82-bac0-1d3ec2f5df45"
   ],
   "extensions": {}

@@ -27,7 +27,9 @@ The project is made for **[X64 IDE](https://x64ide.com)** 1.2.1.
 3. Joystick in port 2: left/right turn, fire flashes the border. In X64 IDE the keyboard
    joystick is set in **Settings > C64 > Joysticks** (Numpad, or Arrows + Ctrl).
 
-The PRG loads at `$0801` and starts with `RUN` (BASIC stub `10 SYS2061`).
+The PRG loads at `$0801` and starts with `RUN` (BASIC stub `10 SYS2061`). It runs on PAL and
+NTSC machines at the same game speed; the title row shows which one it found. In X64 IDE, the
+launch profile `PAL C64` is the default and `NTSC C64` tests the other standard.
 
 ## Layout
 

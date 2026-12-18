@@ -2,7 +2,7 @@
 
 ## What this is
 A first-person shooter in the gameplay style of *Encounter* (C64, 1983), written from scratch
-in **6502 assembly** for **X64 IDE**. Runs on a stock PAL C64; the C64 Ultimate's turbo, second
+in **6502 assembly** for **X64 IDE**. Runs on a stock PAL or NTSC C64; the C64 Ultimate's turbo, second
 SID and Command Interface are optional extras. Design in `docs/DESIGN.md`, plan and
 architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, public, MIT.
 
@@ -26,7 +26,15 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
 - One build target `main`: PRG, origin `$0801`, root `main.asm`, entry symbol `start`. The
   entry symbol must stay set: without it the IDE starts at `$0801` (the BASIC stub bytes), hits
   `BRK` and the C64 shows `READY.`
-- Run (F5) follows the active launch profile `launch` (runs target `main` on a PAL C64).
+- Run (F5) follows the active launch profile `launch` (PAL C64). `launch-2` runs the same
+  target on an NTSC C64. The first launch after switching between them is often refused
+  ("host result -7", measured); running again works.
+
+## PAL / NTSC (required)
+- Every feature must work on PAL and NTSC. Test both profiles before calling a change done.
+- Game logic runs 50 ticks a second on both (`logic_tick` in `src/video.asm`): count speeds
+  and timers in logic ticks, never in frames.
+- Raster IRQ lines below 262. Cycle-exact code must allow 63 (PAL) and 65 (NTSC) cycles a line.
 - Assembler: X64 IDE native dialect. `.include "src/..."` paths are relative to the project root.
   `.text` collapses runs of spaces into one (measured): use separate text entries for columns.
 - The IDE builds in memory; exports (PRG/D64) need an activated licence.

@@ -52,6 +52,7 @@ start:
     sta heading
     sta frame_flag
     sta frame_count
+    sta ntsc_frame
     lda #$1b
     sta $d011
     lda #$15
@@ -60,16 +61,21 @@ start:
     sta $fffa
     lda #>nmi_handler
     sta $fffb
+    jsr detect_video
     jsr clear_screen
     jsr draw_texts
+    jsr draw_video_label
     jsr irq_init
     cli
 
+; One pass a frame; the logic runs at 50 ticks a second on PAL and NTSC.
 main_loop:
     lda frame_flag
     beq main_loop
     lda #0
     sta frame_flag
+    jsr logic_tick
+    bcc main_loop
     jsr read_input
     jsr clear_view
     jsr draw_pillars
@@ -79,6 +85,7 @@ main_loop:
 nmi_handler:
     rti
 
+    .include "src/video.asm"
     .include "src/irq.asm"
     .include "src/input.asm"
     .include "src/view.asm"

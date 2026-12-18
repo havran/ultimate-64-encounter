@@ -20,10 +20,22 @@ Game design: [docs/DESIGN.md](docs/DESIGN.md). Status words used below: **done**
 
 ## Target machine
 
-- Baseline: **stock C64, PAL, 1 MHz, joystick in port 2**. Must be fully playable.
+- Baseline: **stock C64, PAL and NTSC, 1 MHz, joystick in port 2**. Must be fully playable on
+  both video standards.
 - Enhanced: **C64 Ultimate** with turbo (optional), second SID (optional), Command Interface
   (optional). X64 IDE's C64 emulates turbo up to 6 MHz; higher speeds only on the real Ultimate.
-- NTSC: later (M9), raster lines in one table.
+
+### PAL / NTSC
+- `src/video.asm` detects the standard at start from the last raster line (PAL 312 lines,
+  NTSC 263, old NTSC 262) and shows `PAL` / `NTSC` in the title row.
+- Game logic runs **50 ticks a second on both**: on NTSC (60 frames a second) every 6th frame
+  skips the logic step. All speeds and timers are counted in logic ticks.
+  Measured in X64 IDE: joystick right for 1 s turns 50 heading steps on PAL and on NTSC.
+- Raster IRQ lines stay below 262 (they must exist on NTSC); the display window (lines 51-250)
+  is the same on both.
+- Still to handle when they appear: cycle-exact raster code (63 cycles a line PAL, 65 NTSC),
+  the CPU budget per frame (about 18% less time per frame on NTSC, estimate), music tempo.
+- X64 IDE launch profiles: `launch` (PAL C64, the F5 default) and `launch-2` (NTSC C64).
 
 ## Architecture
 
@@ -57,7 +69,7 @@ Game design: [docs/DESIGN.md](docs/DESIGN.md). Status words used below: **done**
 
 | # | Goal | Status |
 | --- | --- | --- |
-| M0 | Repo, X64 IDE project, raster splits, ring of pillars that turns, HUD text | **done** (729 bytes, 0 errors; picture and turning checked in X64 IDE: 1 heading step a frame, 50 steps a second, measured) |
+| M0 | Repo, X64 IDE project, raster splits, ring of pillars that turns, HUD text, PAL/NTSC detection and 50 Hz logic tick | **done** (826 bytes, 0 errors; checked in X64 IDE on PAL and NTSC: 50 heading steps a second on both, measured) |
 | M1 | World model: move/turn in 2D, pillar grid hash, view transform, collision with pillars | **next** |
 | M2 | Renderer v2: custom charset with partial edges, double buffer, depth colours; upload to real Ultimate | planned |
 | M3 | Shots with ricochet, one saucer type, enemy shots, shields, radar, warning lights | planned |
@@ -66,7 +78,7 @@ Game design: [docs/DESIGN.md](docs/DESIGN.md). Status words used below: **done**
 | M6 | Sound effects engine, title music | planned |
 | M7 | Enemy roster, power-ups, bosses, difficulty modes, game modes | planned |
 | M8 | C64U extras: turbo detection and enhanced budget, second SID, hi-score save | planned |
-| M9 | Title/attract screen, NTSC, polish, D64 release | planned |
+| M9 | Title/attract screen, polish, D64 release | planned |
 
 ## M1 details (next)
 
