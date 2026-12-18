@@ -1,0 +1,16 @@
+# build outputs (X64 IDE keeps builds in memory; exports and tools write here)
+/build/
+*.prg
+*.d64
+*.crt
+*.lbl
+*.vs
+__pycache__/
+
+# X64 IDE personal state stays in %LOCALAPPDATA%; nothing to ignore for it here.
+
+# local settings
+/.claude/settings.local.json
+
+# secrets (ULTIMATE_PASSWORD lives in the parent folder's .env)
+.env

@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.prg binary
+*.bin binary
+*.sid binary
+*.x64chr binary
+*.x64spr binary
+*.x64blk binary
+*.x64map binary
+*.x64sid binary

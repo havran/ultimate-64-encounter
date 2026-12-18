@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "x64-ide": {
+      "command": "E:\\Retro Gaming\\_commodore64_\\_development_\\X64 IDE\\x64-mcp.exe",
+      "args": []
+    }
+  }
+}
