@@ -14,11 +14,14 @@
 ; vertically flipped charset (CHARSET_F, switched in by irq_horizon), so every
 ; glyph appears upside down there: a mirror image about the horizon.
 ; M2.3: partial characters. The view charset (VCHARSET $e800, generated at start by
-; gen_view_charset below) has 241 characters: code 0 = empty, and for each
-; shade (near %11, mid %01, far %10) every contiguous run of pixels a..b inside the
-; 4-pixel cell (10 runs) times every fill height 1..8 rows from the cell bottom:
-;   code = shade base + run * 8 + rows - 1,  shade base = 1 + shade * 80 (1, 81, 161)
-;   runs ordered (0,0) (0,1) (0,2) (0,3) (1,1) (1,2) (1,3) (2,2) (2,3) (3,3)
+; gen_view_charset below) has 169 characters: code 0 = empty, and for each
+; shade (near %11, mid %01, far %10) every run of pixels a..b of the 4-pixel cell that
+; touches a cell border (7 runs) times every fill height 1..8 rows from the cell bottom:
+;   code = shade base + run * 8 + rows - 1,  shade base = 1 + shade * 56 (1, 57, 113)
+;   runs ordered (0,0) (0,1) (0,2) (0,3) (1,3) (2,3) (3,3)
+; M2.8: the runs (1,1) (1,2) (2,2) are gone (no pillar is that narrow). That leaves 32 / 31 spare
+; codes a buffer for combined characters; with 7 the view radius 7 ran out of them in about 3 %
+; of random views (simulation) and a pillar behind a nearer one got a hole.
 ; The draw list holds left/right x in pixels (0..159) and the half height in pixel
 ; rows (1..72); the pillar's top cell has the fill height (H-1)%8+1, the cells below
 ; it are full (8 rows), and the left/right edge cells use the runs (a,3) / (0,b).
@@ -30,7 +33,7 @@
 ; without building anything. Same picture as M2.4d (tools/view_ref.py render() is unchanged).
 ; Zero page: $25-$27, $47-$52 (draw_pillars), $53-$57 (gen_view_charset).
 
-P_SB = $47              ; shade base code of the pillar (1 near, 81 mid, 161 far)
+P_SB = $47              ; shade base code of the pillar (1 near, 57 mid, 113 far)
 P_T = $48               ; half height in pixel rows - 1
 P_TR1 = $49             ; filled rows - 1 of the top cell (0..7)
 P_B = $4a               ; right pixel inside its cell (0..3)
@@ -48,7 +51,7 @@ P_IDX = $27             ; draw list index
 
 ; M2.4d combined characters: where a partial cell of a nearer pillar lands on a cell that
 ; already shows something, the cell gets a character built pixel by pixel (see cmb below).
-; Spare codes: 241..247 for VIEW_A, 248..254 for VIEW_B, counted from the start of each
+; Spare codes: 192..223 for VIEW_A, 224..254 for VIEW_B (M2.8), counted from the start of each
 ; draw into that buffer, so the screen being shown never changes under the viewer.
 CB_N = $a3              ; code of the nearer pillar's cell
 CB_O = $a4              ; code the cell shows now
@@ -768,15 +771,24 @@ draw_pillars:
     sta MR_N
     lda back_off
     bne dp_initb
-    lda #241                ; VIEW_A: 241..247
-    ldx #248
+    lda #192                ; VIEW_A: 192..223, all in page $ee (M2.8)
+    ldx #224
+    ldy #>(VCHARSET+$600)
     bne dp_inits
 dp_initb:
-    lda #248                ; VIEW_B: 248..254
+    lda #224                ; VIEW_B: 224..254, all in page $ef
     ldx #255
+    ldy #>(VCHARSET+$700)
 dp_inits:
     sta CB_NXT
     stx CB_END
+    sty cf_d1+2             ; high bytes of the spare slots, the same for the whole draw
+    sty cm_d1+2
+    tya
+    sec
+    sbc #>(VCHARSET-CHARSET_F)
+    sta cf_d2+2
+    sta cm_d2+2
     lda #<(VIEW_A+(HR-1)*40)
     sta P_BP
     lda #>(VIEW_A+(HR-1)*40)
@@ -1362,7 +1374,7 @@ cm_m1:
     asl
     sta cf_ld+1
     lda CB_NXT          ; the new one in its spare slot (VCHARSET and, row-reversed, CHARSET_F);
-    asl                 ; slots 241..254 all lie in page $ef: only the low byte is patched
+    asl                 ; the low byte is patched here, the high byte by draw_pillars
     asl
     asl
     sta cf_d1+1
@@ -1463,22 +1475,24 @@ cm_add:
     lda CT_R,x
     jmp cm_put
 
-; Run offset (run index * 8) for the run a..b, index a * 4 + b (a <= b only).
+; Run offset (run index * 8) for the run a..b, index a * 4 + b (a <= b only). M2.8: the runs (1,1),
+; (1,2), (2,2) have no characters (a pillar is at least 5 pixels wide, the draw list clips only at
+; the screen edge, so a run always touches a cell border); their entries point to (1,3) and (2,3).
 dp_ro:
     .byte 0, 8, 16, 24
-    .byte 0, 32, 40, 48
-    .byte 0, 0, 56, 64
-    .byte 0, 0, 0, 72
+    .byte 0, 32, 32, 32
+    .byte 0, 0, 40, 40
+    .byte 0, 0, 0, 48
 
 ; Groups of 5 cell columns (group = column / 5, 8 groups): per column the mask of the groups from
 ; its group up (dp_ge8) and of the groups up to its group (dp_le8); a pillar from column l to r
 ; touches the groups dp_ge8[l] and dp_le8[r].
-; The shade's pixel byte (near $ff, mid $55, far $aa) by shade base code (1, 81, 161); cmb only.
+; The shade's pixel byte (near $ff, mid $55, far $aa) by shade base code (1, 57, 113); cmb only.
 dp_sht:
     .byte 0, $ff
-    .fill 79, 0
+    .fill 55, 0
     .byte $55
-    .fill 79, 0
+    .fill 55, 0
     .byte $aa
 dp_ge8:
     .byte $ff, $ff, $ff, $ff, $ff, $fe, $fe, $fe
@@ -1494,7 +1508,7 @@ dp_le8:
     .byte $7f, $7f, $7f, $ff, $ff, $ff, $ff, $ff
 
 ; Generates the view charset at VCHARSET (main.asm): character 0 empty, then for
-; shade 0..2 (pixel bytes $ff, $55, $aa) and run 0..9 (masks below), fill height
+; shade 0..2 (pixel bytes $ff, $55, $aa) and run 0..6 (masks below), fill height
 ; 1..8: the bottom `rows` bytes hold the run's pixels, the rest is 0. Call before
 ; cli (uses ZP_PTR and $53-$57). About 30k cycles once (estimate).
 G_SB = $53
@@ -1565,7 +1579,7 @@ gv_nc:
     bne gv_rows
     inc G_R
     lda G_R
-    cmp #10
+    cmp #7
     bne gv_run
     inc G_S
     lda G_S
@@ -1575,6 +1589,6 @@ gv_nc:
 
 gv_shadebyte:
     .byte $ff, $55, $aa
-; runs (0,0) (0,1) (0,2) (0,3) (1,1) (1,2) (1,3) (2,2) (2,3) (3,3)
+; runs (0,0) (0,1) (0,2) (0,3) (1,3) (2,3) (3,3)
 gv_runmask:
-    .byte $c0, $f0, $fc, $ff, $30, $3c, $3f, $0c, $0f, $03
+    .byte $c0, $f0, $fc, $ff, $3f, $0f, $03

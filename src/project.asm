@@ -106,7 +106,7 @@
 ;   $ba20 DL_L      left edge x in pixels (0..159)
 ;   $ba30 DL_R      right edge x in pixels (DL_L..159)
 ;   $ba40 DL_HALF   half height in pixel rows (1..72)
-;   $ba50 DL_COLOR  shade base character code (COL_NEAR 1, COL_MID 81, COL_FAR 161)
+;   $ba50 DL_COLOR  shade base character code (COL_NEAR 1, COL_MID 57, COL_FAR 113)
 ;   $ba60 DL_DEPTH  d, 16-unit steps (sort key)
 ; If more than MAX_DRAW pillars qualify, the farthest are dropped.
 ; Pillar list (64 each, count in pl_count): $bb00 PL_RX, $bb40 PL_RZ, $bb80 PL_AX,
@@ -137,8 +137,8 @@ CULL_K = 38             ; coarse cull margin (see header)
 ; DL_COLOR holds the shade base of the view character codes (src/view.asm):
 ; pixels %11 (near, colour RAM 8 = black), %01 ($d022 = 12), %10 ($d023 = 11).
 COL_NEAR = 1
-COL_MID = 81
-COL_FAR = 161
+COL_MID = 57            ; M2.8: 56 characters a shade (was 81 / 161 with 80)
+COL_FAR = 113
 
 DL_COUNT = $ba10
 DL_L = $ba20

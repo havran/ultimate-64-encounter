@@ -15,7 +15,7 @@ the C64 arrays DL_L/DL_R/DL_HALF/DL_COLOR/DL_DEPTH at $ba20/$ba30/$ba40/$ba50/$b
 (count at $ba10; M2.4e: the tables moved down by $0c00, VIC data is in bank 3); then the screen reference: the 9 x 40 screen codes of the top
 half (view rows 2..10), one row per line, hex.
 M2.3: x in multicolour pixels (0..159), half height in pixel rows (1..72), DL_COLOR
-is the shade base (1 near, 81 mid, 161 far; character code layout below).
+is the shade base (1 near, 57 mid, 113 far; character code layout below).
 M2.4c: the same precision, but depth and lateral are a pillar term (cell offset and the pillar
 centre, cached per pillar by the 6502) minus a player term (position inside the cell and
 fraction, once per pass), see pillar_terms() / player_terms(); the lateral cull is tighter.
@@ -39,12 +39,14 @@ WIN_W = {4: [4, 4, 4, 4, 4], 7: [7, 7, 7, 7, 6, 6, 5, 3]}
 MAX_DRAW = 16
 NEAR_D = 2              # M2.5: 32 units (was 5 = 80); depth 32..63.99 is normalisation n = 4
 COLOR_NEAR_D, COLOR_MID_D = 25, 50
-COL_NEAR, COL_MID, COL_FAR = 1, 81, 161  # shade base codes (src/project.asm, view charset)
+COL_NEAR, COL_MID, COL_FAR = 1, 57, 113  # shade base codes (src/project.asm, view charset)
 HORIZON_ROW = 11
 # Character code = shade base + RUN_OFF[a*4+b] + rows - 1, rows = filled pixel rows from
 # the cell bottom (1..8), run = pixels a..b of the 4 (RUN_OFF = run index * 8, runs
-# ordered (0,0) (0,1) (0,2) (0,3) (1,1) (1,2) (1,3) (2,2) (2,3) (3,3)). Code 0 = empty.
-RUNS = [(0, 0), (0, 1), (0, 2), (0, 3), (1, 1), (1, 2), (1, 3), (2, 2), (2, 3), (3, 3)]
+# ordered (0,0) (0,1) (0,2) (0,3) (1,3) (2,3) (3,3)). Code 0 = empty.
+# M2.8: only the 7 runs that touch a cell border; (1,1) (1,2) (2,2) need a pillar of 1-2 pixels, and the
+# narrowest one (about 2080 units away) is 5 wide.
+RUNS = [(0, 0), (0, 1), (0, 2), (0, 3), (1, 3), (2, 3), (3, 3)]
 RUN_OFF = [0] * 16
 for _i, (_a, _b) in enumerate(RUNS):
     RUN_OFF[_a * 4 + _b] = _i * 8
@@ -52,7 +54,7 @@ SHADE_BYTE = {COL_NEAR: 0xFF, COL_MID: 0x55, COL_FAR: 0xAA}
 
 
 def charset():
-    """The 241 view characters (8 bytes each) as the C64 generates them."""
+    """The 169 view characters (8 bytes each) as the C64 generates them."""
     chars = [[0] * 8]
     for base in (COL_NEAR, COL_MID, COL_FAR):
         for (a, b) in RUNS:
@@ -297,8 +299,8 @@ def build_view(pxh, pxl, pzh, pzl, heading, pxf=0, pzf=0, hf=0, base=None, radiu
     return dl
 
 
-RUN_MASK = [0xC0, 0xF0, 0xFC, 0xFF, 0x30, 0x3C, 0x3F, 0x0C, 0x0F, 0x03]  # per run index
-SPARE = {0: (241, 248), 1: (248, 255)}   # buffer 0 = VIEW_A, 1 = VIEW_B: first spare code, end
+RUN_MASK = [0xC0, 0xF0, 0xFC, 0xFF, 0x3F, 0x0F, 0x03]  # per run index
+SPARE = {0: (192, 224), 1: (224, 255)}   # buffer 0 = VIEW_A, 1 = VIEW_B: first spare code, end
 CACHE_MAX = 64                           # pair cache entries of the 6502 (CT_MAX)
 
 
@@ -379,7 +381,7 @@ def screen(dl, buf=0):
 
 
 def combined_chars(dl, buf=0):
-    """{code: 8 bytes} of the combined characters (codes 241..247 / 248..254) of the draw."""
+    """{code: 8 bytes} of the combined characters (codes 192..223 / 224..254) of the draw."""
     return render(dl, buf)[1]
 
 

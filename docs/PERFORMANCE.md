@@ -1556,3 +1556,20 @@ PAL, the same spot (PX 80c1, PZ 82a9, heading 15): 6 MHz radius 7 shows 5 pillar
 - `tools/near_check.py` still expects the old 81 entry arc table: not updated, not run for M2.7 (the radius 4 arcs are identical, checked).
 - A state right after a crossing on purpose and a diagonal crossing (see above).
 - Docstrings of `tools/view_ref.py` still say "-4..4" in places.
+
+## M2.8 spare characters (holes between overlapping pillars)
+
+- Seen by the user on the real Ultimate 64-II while turning: a far pillar behind a nearer one had a
+  hole. Cause: a picture had 7 spare codes for combined characters; when they run out the nearer
+  pillar takes the whole cell. `tools/view_ref.py` models the same rule, so the byte compares passed.
+- Simulation (30 000 random views each): more than 7 needed in 0.03 % of the views at radius 4, 3.3 %
+  at radius 7.
+- Fix: the runs (1,1), (1,2), (2,2) need a pillar of 1 or 2 pixels, the narrowest is 5. Without them
+  the view charset has 169 characters instead of 241 and each buffer gets a page of spare codes
+  (A 192-223, B 224-254). The high byte of the destination is patched once per draw.
+- Simulation after the fix, every pixel of the top half compared with rectangles drawn far to near:
+  8 000 pictures at radius 4 and 28 800 at radius 7 (half of that many views, both buffers), 0 wrong
+  pixels, at most 17 spare codes needed.
+- C64 against Python (X64 IDE): draw list, view rows 4-8, combined characters and their flipped
+  copies equal in three views: PAL with 4 and 10 combined characters, NTSC with 8 (12 pillars).
+- Build 10765 bytes, 0 errors. The 60 s walk was not repeated: the work per character is the same.

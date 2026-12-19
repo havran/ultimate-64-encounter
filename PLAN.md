@@ -180,6 +180,8 @@ Done so far: 1, 2, 3, 3b-3h, 5 and the pillar spacing (checkerboard cells), 4, 7
    list read over REST), 50 FPS and PASS/S 50 at 6 MHz at the start position. Open: how the
    picture and PASS/S hold at 12-64 MHz (X64 IDE stops at 6 MHz); radius 5 at 1 MHz was not
    measured.
+   Fixed the same day (M2.8): holes where far pillars overlap, seen by the user on the real
+   Ultimate. The 7 spare characters a picture ran out in about 3 % of random views; now 32 / 31.
 
 ## Open questions
 

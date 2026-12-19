@@ -1,4 +1,4 @@
-# Memory layout (M2.7, VIC bank 3)
+# Memory layout (M2.8, VIC bank 3)
 
 All VIC data lives in VIC bank 3 (`$c000-$ffff`, `$dd00` bits 0-1 = `%00`), so the code can grow
 from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.asm`.
@@ -6,9 +6,9 @@ from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.as
 | Range | What | Notes |
 |---|---|---|
 | `$0400-$07ff` | free | was the HUD screen |
-| `$0801-$322c` | BASIC stub, code, variables, data tail | measured (X64 IDE build): PRG 10796 bytes (M2.7; was 10064 at M2.5) |
+| `$0801-$320d` | BASIC stub, code, variables, data tail | measured (X64 IDE build): PRG 10765 bytes (M2.8; 10796 at M2.7, 10064 at M2.5) |
 | after the code | data tail (sin 320, hash 256, collision reciprocal 80, `cullarc` 450 since M2.7: 225 entries each of `arc_start` / `arc_len`) | loads last; `copy_tables` moves sin/hash/coll to `$5000` first thing at start |
-| `$322d-$3dff` | free, code room (M2.7: the code must stay below `$3e00`) | 3027 bytes; the tail follows the code (it may load over `$4000+`, which is fine: it is only read by `copy_tables`, and must end below `$5000`) |
+| `$320e-$3dff` | free, code room (M2.7: the code must stay below `$3e00`) | 3058 bytes; the tail follows the code (it may load over `$4000+`, which is fine: it is only read by `copy_tables`, and must end below `$5000`) |
 | `$4000-$42ff` | ring cache of the pillar cells, saved draw lists (M2.4h: two slots per buffer, `$4200-$42ff`) | `RING_PX/PZ`, `SV_L/R/HALF/COL` |
 | `$4300-$431f` | M2.4h round 2: `MT_LIST` `$4300` (16 pillar indices whose top row `mirror_top` copies to the bottom half), `MR_LIST` `$4310` (16 indices mirrored as a rectangle by `mirror_new`) | `MT_LIST`, `MR_LIST` |
 | `$3e00-$3fff` | M2.7: reciprocal table `RCP_LO $3e00`, `RCP_HI $3f00` (was `$4400/$4500`) | `rcp_init` |
@@ -30,8 +30,8 @@ from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.as
 | `$cc00-$cfff` | reserved for sprite data (16 blocks, pointers `$30-$3f`) | unused; sprite pointers sit at `$c3f8` / `$c7f8` / `$cbf8` |
 | `$d000-$dfff` | I/O (colour RAM `$d800` written once at start) | RAM below it is not used (the CPU cannot write it with I/O in) |
 | `$e000-$e7ff` | `CHARSET_F`: flipped copy of `VCHARSET` | `$d018` charset bits 4 |
-| `$e800-$ef87` | `VCHARSET`: 241 generated characters | `$d018` charset bits 5 |
-| `$ef88-$eff7` | spare codes 241-247 (buffer A), 248-254 (buffer B): combined characters (flipped copies at `$e788-$e7f7`) | |
+| `$e800-$ed47` | `VCHARSET`: 169 generated characters (M2.8; codes 169-191 unused) | `$d018` charset bits 5 |
+| `$ee00-$eff7` | spare codes 192-223 (buffer A), 224-254 (buffer B): combined characters (flipped copies at `$e600-$e7f7`) | |
 | `$f000-$f7ff` | `CHARSET`: HUD charset (ROM copy) | `$d018` charset bits 6 |
 | `$f800-$fbff` | M2.4g rotation tables: `RQ_LO $f800`, `RQ_HI $f900` (n^2/4 >> 4), `RD_LO $fa00`, `RD_HI $fb00` (x^2/4 >> 3, x signed byte) | `rot_init` (src/project.asm) |
 | `$fc00-$fdff` | M2.5 half-width table hw[4] (depth 32-64 units): `HW4_LO $fc00`, `HW4_HI $fd00` | `rcp_init` (src/project.asm) |

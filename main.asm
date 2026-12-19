@@ -63,12 +63,12 @@
 ;   $e000-$e7ff       flipped view charset (CHARSET_F): every character of
 ;                     VCHARSET with its 8 rows reversed, built at start; shown for
 ;                     the bottom half of the view (rows 11-19) by irq_horizon
-;   $e800-$ef87       view charset (VCHARSET): 241 generated characters, code 0
-;                     empty, then pillar fragments (see src/view.asm); the view
-;                     screens use only these codes, plus
-;   $ef88-$eff7       M2.4d spare codes 241-247 (VIEW_A) and 248-254 (VIEW_B): combined
+;   $e800-$ed47       view charset (VCHARSET): 169 generated characters (M2.8), code 0
+;                     empty, then pillar fragments (see src/view.asm); codes 169-191
+;                     are unused; the view screens use only these codes, plus
+;   $ee00-$eff7       spare codes 192-223 (VIEW_A) and 224-254 (VIEW_B): combined
 ;                     characters built by draw_pillars (and their flipped copies in
-;                     CHARSET_F at $e788-$e7f7)
+;                     CHARSET_F at $e600-$e7f7)
 ;   $f000-$f7ff       HUD charset (CHARSET): ROM charset copy made at start
 ;   $f800-$fbff       M2.4g rotation tables made by rot_init (src/project.asm): RQ_LO $f800,
 ;                     RQ_HI $f900 (n^2/4 >> 4), RD_LO $fa00, RD_HI $fb00 (x^2/4 >> 3, x signed)
