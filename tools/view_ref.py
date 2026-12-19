@@ -5,8 +5,8 @@ Same integer maths as the 6502 code, tables read from src/*.inc.
 Usage: python -I tools/view_ref.py PX_H PX_L PZ_H PZ_L HEADING [PX_F PZ_F]   (decimal or 0x..)
 The heading fraction is not used by the view.
 Output: count, then per entry (far to near) l r half color depth, in the order of
-the C64 arrays DL_L/DL_R/DL_HALF/DL_COLOR/DL_DEPTH at $c620/$c630/$c640/$c650/$c660
-(count at $c610); then the screen reference: the 9 x 40 screen codes of the top
+the C64 arrays DL_L/DL_R/DL_HALF/DL_COLOR/DL_DEPTH at $ba20/$ba30/$ba40/$ba50/$ba60
+(count at $ba10; M2.4e: the tables moved down by $0c00, VIC data is in bank 3); then the screen reference: the 9 x 40 screen codes of the top
 half (view rows 2..10), one row per line, hex.
 M2.3: x in multicolour pixels (0..159), half height in pixel rows (1..72), DL_COLOR
 is the shade base (1 near, 81 mid, 161 far; character code layout below).
@@ -16,7 +16,8 @@ fraction, once per pass), see pillar_terms() / player_terms(); the lateral cull 
 M2.4b: depth and lateral at 1/16 world unit (S16 = units * 16, 16 bit), the player's
 position fraction included; screen x, width and height from a 16 bit reciprocal of the
 normalised depth (see project() below and src/project.asm). Optional 6th/7th argument:
-the position fraction bytes PXF PZF (default 0).
+the position fraction bytes PXF PZF (default 0); 8th: buffer 0 = VIEW_A, 1 = VIEW_B (M2.4d: the
+spare codes of the combined characters differ, see render()).
 """
 import os
 import re
@@ -203,22 +204,118 @@ def build_view(pxh, pxl, pzh, pzl, heading, pxf=0, pzf=0):
     return dl
 
 
-def screen(dl):
-    """Top half screen codes, view rows 2..10 (9 rows x 40), far to near; a nearer
-    pillar overwrites the whole cell (two edges in one cell: error up to 3 pixels)."""
+RUN_MASK = [0xC0, 0xF0, 0xFC, 0xFF, 0x30, 0x3C, 0x3F, 0x0C, 0x0F, 0x03]  # per run index
+SPARE = {0: (241, 248), 1: (248, 255)}   # buffer 0 = VIEW_A, 1 = VIEW_B: first spare code, end
+CACHE_MAX = 64                           # pair cache entries of the 6502 (CT_MAX)
+
+
+def render(dl, buf=0, spare_cap=None):
+    """M2.4d: the top half screen codes (view rows 2..10, 9 x 40) as the 6502 writes them into
+    buffer `buf` (0 = VIEW_A, 1 = VIEW_B), far to near, and the combined characters.
+    A cell of a nearer pillar that is not a full-run full-height cell and lands on a non-empty
+    cell becomes old pixels AND NOT mask OR shade AND mask (cmb in src/view.asm): cached per
+    (old code, new code) (64 entries), plain new code when the old character is hidden
+    completely, plain new code when the spare codes run out (the old rule).
+    Draw order and so the allocation order: pillar by pillar, row by row from the top,
+    inside a row the right cell, the body cells right to left, the left cell.
+    Returns (scr, comb, stats): comb = {code: 8 bytes}, stats = dict(need = spare codes a
+    cap-free run would take, overflow = fallbacks taken)."""
+    first, end = SPARE[buf]
+    if spare_cap is not None:
+        end = first + spare_cap
+    chars = charset()
+    comb = {}
+    cache = {}
+    nxt = first
+    need = 0
+    overflow = 0
     scr = [[0] * 40 for _ in range(9)]
     for left, right, half, base, _d in dl:
         lc, rc, a, b = left >> 2, right >> 2, left & 3, right & 3
-        top = ((half - 1) & 7)          # rows - 1 of the top cell
-        nrows = ((half - 1) >> 3) + 1   # cells in a column
-        for c in range(lc, rc + 1):
-            ra = a if c == lc else 0
-            rb = b if c == rc else 3
-            ro = RUN_OFF[ra * 4 + rb]
-            for k in range(nrows):      # k = 0 is the top cell
-                rows_m1 = top if k == 0 else 7
-                scr[9 - nrows + k][c] = base + ro + rows_m1
-    return scr
+        sbyte = SHADE_BYTE[base]
+        top = (half - 1) & 7            # rows - 1 of the top cell
+        nrows = ((half - 1) >> 3) + 1
+        for k in range(nrows):          # k = 0 is the top row
+            rows = top + 1 if k == 0 else 8
+            for c in range(rc, lc - 1, -1):
+                ra = a if c == lc else 0
+                rb = b if c == rc else 3
+                run = RUNS.index((ra, rb))
+                mask = RUN_MASK[run]
+                new = base + run * 8 + rows - 1
+                r = 9 - nrows + k
+                old = scr[r][c]
+                if old == 0 or (mask == 0xFF and rows == 8):
+                    scr[r][c] = new
+                    continue
+                key = (old, new)
+                if key in cache:
+                    scr[r][c] = cache[key]
+                    continue
+                first_row = 8 - rows
+                oc = chars[old] if old < len(chars) else comb[old]
+                out, rest = [], 0
+                for y in range(8):
+                    if y >= first_row:
+                        left_over = oc[y] & ~mask & 0xFF
+                        out.append(left_over | (sbyte & mask))
+                    else:
+                        left_over = oc[y]
+                        out.append(oc[y])
+                    rest |= left_over
+                if rest == 0:
+                    res = new
+                else:
+                    need += 1
+                    if nxt < end:
+                        res = nxt
+                        comb[res] = out
+                        nxt += 1
+                    else:
+                        res = new
+                        overflow += 1
+                if len(cache) < CACHE_MAX:
+                    cache[key] = res
+                scr[r][c] = res
+    return scr, comb, {"need": need, "overflow": overflow, "cache": len(cache)}
+
+
+def screen(dl, buf=0):
+    """Top half screen codes as the 6502 writes them (see render())."""
+    return render(dl, buf)[0]
+
+
+def combined_chars(dl, buf=0):
+    """{code: 8 bytes} of the combined characters (codes 241..247 / 248..254) of the draw."""
+    return render(dl, buf)[1]
+
+
+def pixels(scr, comb=None):
+    """72 x 160 pixel values (0 background, 1..3 = the %01 / %10 / %11 pair) of a screen of
+    codes: the top half, row 0 = view row 2, as the VIC shows it."""
+    chars = charset()
+    px = [[0] * 160 for _ in range(72)]
+    for r in range(9):
+        for c in range(40):
+            code = scr[r][c]
+            ch = chars[code] if code < len(chars) else comb[code]
+            for y in range(8):
+                v = ch[y]
+                for p in range(4):
+                    px[r * 8 + y][c * 4 + p] = (v >> (6 - 2 * p)) & 3
+    return px
+
+
+def ideal_pixels(dl):
+    """Exact per pixel picture of the draw list, far to near: a pillar is the rectangle of
+    pixels left..right x its half height rows above the horizon (row 72 of the top half)."""
+    px = [[0] * 160 for _ in range(72)]
+    for left, right, half, base, _d in dl:
+        v = SHADE_BYTE[base] & 3
+        for y in range(72 - half, 72):
+            for x in range(left, right + 1):
+                px[y][x] = v
+    return px
 
 
 if __name__ == "__main__":
@@ -227,5 +324,11 @@ if __name__ == "__main__":
     print("count", len(dl))
     for n, name in enumerate(("l", "r", "half", "color", "depth")):
         print("%-5s" % name, " ".join("%02x" % e[n] for e in dl))
-    for r, row in enumerate(screen(dl)):
+    # the buffer the next draw goes into decides the spare codes (view_ref.py ... BUF as 8th argument)
+    buf = int(sys.argv[8], 0) if len(sys.argv) > 8 else 0
+    scr, comb, st = render(dl, buf)
+    for r, row in enumerate(scr):
         print("row%02d" % (r + 2), "".join("%02x" % v for v in row))
+    for code in sorted(comb):
+        print("comb %02x" % code, "".join("%02x" % v for v in comb[code]))
+    print("combined need", st["need"], "overflow", st["overflow"])

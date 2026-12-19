@@ -13,7 +13,7 @@
 ; (k = 0..8) with the same screen codes; the bottom half is shown with the
 ; vertically flipped charset (CHARSET_F, switched in by irq_horizon), so every
 ; glyph appears upside down there: a mirror image about the horizon.
-; M2.3: partial characters. The view charset (VCHARSET $2800, generated at start by
+; M2.3: partial characters. The view charset (VCHARSET $e800, generated at start by
 ; gen_view_charset below) has 241 characters: code 0 = empty, and for each
 ; shade (near %11, mid %01, far %10) every contiguous run of pixels a..b inside the
 ; 4-pixel cell (10 runs) times every fill height 1..8 rows from the cell bottom:
@@ -40,6 +40,35 @@ P_CR = $52
 P_W1 = $25              ; width in cells - 1
 P_ROWS = $26            ; rows left below the top row
 P_IDX = $27             ; draw list index
+
+; M2.4d combined characters: where a partial cell of a nearer pillar lands on a cell that
+; already shows something, the cell gets a character built pixel by pixel (see cmb below).
+; Spare codes: 241..247 for VIEW_A, 248..254 for VIEW_B, counted from the start of each
+; draw into that buffer, so the screen being shown never changes under the viewer.
+CB_N = $a3              ; code of the nearer pillar's cell
+CB_O = $a4              ; code the cell shows now
+CB_M = $a5              ; pixel mask of the nearer cell (run mask)
+CB_NM = $a6             ; not CB_M
+CB_SM = $a7             ; shade pixel byte and mask
+CB_S = $a8              ; shade pixel byte of the pillar ($ff, $55, $aa)
+CB_TOP = $a9            ; 8 - filled rows of the nearer cell (first filled row)
+CB_Y = $aa
+CB_OR = $ab             ; or of what remains of the old character
+CB_TMP = $ac
+CB_NXT = $ad            ; next spare code
+CB_END = $ae            ; first code that is not spare
+CT_CNT = $af            ; entries in the pair cache
+CB_LO = $b0             ; body loop of the top row: last old code and its result
+CB_LR = $b1
+CB_RLO = $b2            ; rows below the top row: last old code at the right / left edge
+CB_RLR = $b3            ; and the result stored for it
+CB_LLO = $b4
+CB_LLR = $b5
+CT_O = $be00            ; pair cache: old code, near code, result (CT_MAX entries each)
+CT_N = $be40
+CT_R = $be80
+CB_T = $bec0            ; 8 bytes: the combined character being built (+8: its flipped copy)
+CT_MAX = 64
 
 CV_A = VIEW_A+VIEW_TOP_ROW*40
 CV_B = VIEW_B+VIEW_TOP_ROW*40
@@ -365,6 +394,19 @@ mvb_end:
 ; drawn with the codes of the partial fill, then the rows below with the full
 ; codes. A drawn cell replaces the whole cell (nearer pillar on top).
 draw_pillars:
+    lda #0
+    sta CT_CNT              ; empty pair cache, spare codes of this buffer
+    lda back_off
+    bne dp_initb
+    lda #241                ; VIEW_A: 241..247
+    ldx #248
+    bne dp_inits
+dp_initb:
+    lda #248                ; VIEW_B: 248..254
+    ldx #255
+dp_inits:
+    sta CB_NXT
+    stx CB_END
     ldx #0
     cpx DL_COUNT
     bne dp_loop
@@ -373,6 +415,16 @@ dp_loop:
     stx P_IDX
     lda DL_COLOR,x
     sta P_SB
+    cmp #81                 ; the shade's pixel byte: near $ff, mid $55, far $aa
+    lda #$ff
+    bcc dp_shd
+    lda P_SB
+    cmp #161
+    lda #$55
+    bcc dp_shd
+    lda #$aa
+dp_shd:
+    sta CB_S
     lda DL_HALF,x
     sec
     sbc #1
@@ -447,19 +499,64 @@ dp_multi:
     clc
     adc P_TR1
     sta P_CR
-    ldy P_W1
+    lda P_TR1           ; CB_TOP = 7 - TR1 = first filled row of the top cell (0 = full)
+    eor #7
+    sta CB_TOP
+    ldy P_W1            ; top row: right edge cell, body, left edge cell. A cell that is
+    lda (ZP_PTR),y      ; not empty may overlap a farther pillar: dr_rx / dr_lx / cmb
+    beq dt_r1
+    jsr dr_rx
+    jmp dt_r2
+dt_r1:
     lda P_CR
     sta (ZP_PTR),y
+dt_r2:
     dey
-    beq dm1_left
+    beq dt_left
+    lda CB_TOP
+    bne dt_bc           ; partial fill: the body cells may overlap another pillar
     lda P_CB
-dm1_body:
+dt_body:
     sta (ZP_PTR),y
     dey
-    bne dm1_body
-dm1_left:
+    bne dt_body
+    beq dt_left
+dt_bc:
+    lda #$ff
+    sta CB_M
+    lda #0
+    sta CB_LO           ; last old code seen in this loop (0 = none) and its result
+dt_bl:
+    lda (ZP_PTR),y
+    bne dt_bs
+    lda P_CB
+    sta (ZP_PTR),y
+dt_bn:
+    dey
+    bne dt_bl
+    beq dt_left
+dt_bs:
+    cmp CB_LO           ; same old code as the cell before: same result
+    beq dt_bq
+    sta CB_LO
+    lda P_CB
+    jsr cmb
+    lda (ZP_PTR),y
+    sta CB_LR
+    jmp dt_bn
+dt_bq:
+    lda CB_LR
+    sta (ZP_PTR),y
+    jmp dt_bn
+dt_left:
+    lda (ZP_PTR),y
+    beq dt_l1
+    jsr dr_lx
+    jmp dpt_done
+dt_l1:
     lda P_CL
     sta (ZP_PTR),y
+dpt_done:
     lda P_ROWS
     beq dp_next
     lda P_BL            ; full codes for the rows below
@@ -474,6 +571,10 @@ dm1_left:
     clc
     adc #7
     sta P_CR
+    lda #0
+    sta CB_TOP
+    sta CB_RLO          ; the rows below repeat the same pair (old code, new code) down a
+    sta CB_LLO          ; column: keep the last old code of each edge and its result
 dm_row:
     lda ZP_PTR
     clc
@@ -482,9 +583,24 @@ dm_row:
     bcc dm_nc
     inc ZP_PTR+1
 dm_nc:
-    ldy P_W1
+    ldy P_W1            ; full body cells replace whatever is there; only the edge
+    lda (ZP_PTR),y      ; cells can be partial
+    beq dm_r1
+    cmp CB_RLO
+    beq dm_rq
+    sta CB_RLO
+    jsr dr_rx
+    lda (ZP_PTR),y
+    sta CB_RLR
+    jmp dm_r2
+dm_rq:
+    lda CB_RLR
+    bne dm_rst
+dm_r1:
     lda P_CR
+dm_rst:
     sta (ZP_PTR),y
+dm_r2:
     dey
     beq dm_left
     lda P_CB
@@ -493,8 +609,23 @@ dm_body:
     dey
     bne dm_body
 dm_left:
+    lda (ZP_PTR),y
+    beq dm_l1
+    cmp CB_LLO
+    beq dm_lq
+    sta CB_LLO
+    jsr dr_lx
+    lda (ZP_PTR),y
+    sta CB_LLR
+    jmp dm_next
+dm_lq:
+    lda CB_LLR
+    bne dm_lst
+dm_l1:
     lda P_CL
+dm_lst:
     sta (ZP_PTR),y
+dm_next:
     dec P_ROWS
     bne dm_row
 dp_next:
@@ -515,16 +646,31 @@ dp_single:
     clc
     adc P_SB
     sta P_BL
+    lda P_TR1
+    eor #7
+    sta CB_TOP
+    lda P_BL
     clc
     adc P_TR1
+    sta CB_TMP
     ldy #0
+    lda (ZP_PTR),y
+    beq ds_t1
+    lda CB_TMP
+    jsr ds_put
+    jmp ds_t2
+ds_t1:
+    lda CB_TMP
     sta (ZP_PTR),y
+ds_t2:
     lda P_ROWS
     beq dp_next
     lda P_BL
     clc
     adc #7
     sta P_CL
+    lda #0
+    sta CB_TOP
 ds_row:
     lda ZP_PTR
     clc
@@ -533,11 +679,190 @@ ds_row:
     bcc ds_nc
     inc ZP_PTR+1
 ds_nc:
+    ldy #0
+    lda (ZP_PTR),y
+    bne ds_slow
     lda P_CL
     sta (ZP_PTR),y
+ds_next:
     dec P_ROWS
     bne ds_row
     jmp dp_next
+ds_slow:
+    lda P_CL
+    jsr ds_put
+    jmp ds_next
+
+; Slow paths, called when the cell at (ZP_PTR),y is not empty; Y is kept. ds_put: single
+; column pillar (run (a,b)), A = the new code; dr_lx / dr_rx: left / right edge cell of a
+; wider pillar. They set the run mask CB_M and go to dr_x: a full-run cell with all
+; 8 rows (CB_TOP = 0) simply replaces the old cell, else cmb combines.
+ds_put:
+    sta CB_TMP
+    lda P_A4
+    ora P_B
+    tax
+    lda dp_ro,x
+    jmp dr_m
+dr_lx:
+    lda P_CL
+    sta CB_TMP
+    ldx P_A4
+    lda dp_ro+3,x       ; left run (a,3)
+dr_m:
+    lsr
+    lsr
+    lsr
+    tax
+    lda gv_runmask,x
+    sta CB_M
+    lda CB_TMP
+    jmp dr_x
+dr_rx:
+    ldx P_B             ; right run (0,b) = run index b
+    lda gv_runmask,x
+    sta CB_M
+    lda P_CR
+dr_x:
+    ldx CB_M
+    inx                 ; mask $ff -> 0
+    bne dr_c
+    ldx CB_TOP
+    bne dr_c
+    sta (ZP_PTR),y
+    rts
+dr_c:
+    jmp cmb
+
+; Stores code A (the nearer pillar's cell: mask CB_M, first filled row CB_TOP) into the cell
+; at (ZP_PTR),y. An empty cell takes A. Otherwise the cell becomes the old picture with the
+; nearer pillar's pixels on top: a combined character (spare code, written to VCHARSET and,
+; row-reversed, to CHARSET_F). Results are cached per (old code, new code) for the draw.
+; When the nearer pixels hide the whole old character, or no spare code is left, the result
+; is A itself (the old rule: the nearer pillar takes the cell). Keeps Y.
+cmb:
+    sta CB_N
+    lda (ZP_PTR),y
+    bne cm_old
+    lda CB_N
+    sta (ZP_PTR),y
+    rts
+cm_old:
+    sta CB_O
+    sty CB_Y
+    ldx CT_CNT
+cm_find:
+    dex
+    bmi cm_miss
+    lda CT_O,x
+    cmp CB_O
+    bne cm_find
+    lda CT_N,x
+    cmp CB_N
+    bne cm_find
+    lda CT_R,x
+cm_put:
+    ldy CB_Y
+    sta (ZP_PTR),y
+    rts
+cm_miss:
+    lda CB_M
+    eor #$ff
+    sta CB_NM
+    lda CB_M
+    and CB_S
+    sta CB_SM
+    lda CB_O            ; old character at VCHARSET + 8 * code (code in the low pages)
+    asl
+    asl
+    asl
+    sta cm_ld+1
+    lda CB_O
+    lsr
+    lsr
+    lsr
+    lsr
+    lsr
+    clc
+    adc #>VCHARSET
+    sta cm_ld+2
+    lda CB_NXT          ; the combined character is built in its spare slot (VCHARSET and,
+    cmp CB_END          ; row-reversed, CHARSET_F) at once; no slot left: in a scratch area
+    bcs cm_ns
+    asl
+    asl
+    asl
+    sta cm_d1+1
+    sta cm_d2+1
+    lda CB_NXT
+    lsr
+    lsr
+    lsr
+    lsr
+    lsr
+    clc
+    adc #>VCHARSET
+    sta cm_d1+2
+    sec
+    sbc #8              ; CHARSET_F = VCHARSET - $800
+    sta cm_d2+2
+    bne cm_go
+cm_ns:
+    lda #<CB_T
+    sta cm_d1+1
+    lda #<(CB_T+8)
+    sta cm_d2+1
+    lda #>CB_T
+    sta cm_d1+2
+    sta cm_d2+2
+cm_go:
+    lda #0
+    sta CB_OR
+    tax
+    ldy #7
+cm_row:
+cm_ld:
+    lda VCHARSET,y      ; patched
+    cpy CB_TOP
+    bcc cm_keep         ; row above the nearer cell's fill: old pixels only
+    and CB_NM
+cm_keep:
+    sta CB_TMP          ; what stays of the old character in this row
+    ora CB_OR
+    sta CB_OR
+    lda CB_TMP
+    bcc cm_st
+    ora CB_SM           ; plus the nearer pillar's pixels
+cm_st:
+cm_d1:
+    sta VCHARSET,y      ; patched
+cm_d2:
+    sta CHARSET_F,x     ; patched: row y goes to row 7 - y
+    inx
+    dey
+    bpl cm_row
+    lda CB_N
+    ldx CB_OR
+    beq cm_rec          ; nothing of the old character remains: plain nearer code (the
+    ldx CB_NXT          ; slot stays unused)
+    cpx CB_END
+    bcs cm_rec          ; no spare code left: the nearer pillar takes the cell
+    lda CB_NXT
+    inc CB_NXT
+cm_rec:
+    ldx CT_CNT
+    cpx #CT_MAX
+    bcc cm_add
+    jmp cm_put
+cm_add:
+    sta CT_R,x
+    lda CB_O
+    sta CT_O,x
+    lda CB_N
+    sta CT_N,x
+    inc CT_CNT
+    lda CT_R,x
+    jmp cm_put
 
 ; Run offset (run index * 8) for the run a..b, index a * 4 + b (a <= b only).
 dp_ro:

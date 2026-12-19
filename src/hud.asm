@@ -156,10 +156,10 @@ hd_number:
 ; 16 bit counters at HIST_LO / HIST_HI (index class*8 + bin), and per class the
 ; sum of frames at FS_LO / FS_HI. Read with guest_memory_read, see
 ; docs/PERFORMANCE.md.
-HIST_LO = $c680         ; 32 bytes
-HIST_HI = $c6a0         ; 32 bytes
-FS_LO = $c6c0           ; 4 bytes
-FS_HI = $c6c4           ; 4 bytes
+HIST_LO = $ba80         ; 32 bytes
+HIST_HI = $baa0         ; 32 bytes
+FS_LO = $bac0           ; 4 bytes
+FS_HI = $bac4           ; 4 bytes
 MET_ROW = SCREEN+22*40
 MET_F_COL = 4
 MET_W_COL = 9
@@ -168,7 +168,7 @@ MET_RATE_COL = 19
 ; Clears the histogram and the frame sums (RAM at power-on is not zero).
 pm_init:
     lda #0
-    ldx #$47                ; $c680-$c6c7
+    ldx #$47                ; $ba80-$bac7
 pi_loop:
     sta HIST_LO,x
     dex

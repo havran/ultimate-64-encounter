@@ -9,10 +9,10 @@
 ;   $f4 MUL_TMP  scratch
 ;
 ; RAM tables (built at run time by mul_init):
-;   $c000-$c1ff SQ_LO  low byte of f(n) = floor(n*n/4), n = 0..511
-;   $c200-$c3ff SQ_HI  high byte of f(n)
+;   $b400-$b5ff SQ_LO  low byte of f(n) = floor(n*n/4), n = 0..511
+;   $b600-$b7ff SQ_HI  high byte of f(n)
 ;   Index n < 256 is SQ_x + n, index n >= 256 is SQ_x + $100 + (n - 256).
-; Self-test results (if SELFTEST = 1): $c400-$c40f, 8 pairs x (lo, hi).
+; Self-test results (if SELFTEST = 1): $b800-$b80f, 8 pairs x (lo, hi).
 
 MUL_A = $f0
 MUL_B = $f1
@@ -20,9 +20,9 @@ MUL_LO = $f2
 MUL_HI = $f3
 MUL_TMP = $f4
 
-SQ_LO = $c000
-SQ_HI = $c200
-TEST_OUT = $c400
+SQ_LO = $b400
+SQ_HI = $b600
+TEST_OUT = $b800
 
 SELFTEST = 1
 

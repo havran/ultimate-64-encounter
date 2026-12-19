@@ -629,3 +629,177 @@ because a pillar slides the probe (collision unchanged, red border); not compara
 - Zig-zag heading pass 9.8k plus redraw 6.5k stays near one frame on PAL (about 20k cycles).
   The remaining cost is the projection (about 600 cycles per projected pillar).
 - tb_init adds about 0.5 s to the start (estimate); 24 KB RAM is now used by tables.
+
+## M2.4d combined characters (two pillars sharing an edge cell)
+
+Goal: where a nearer pillar's partial cell lands on a cell that already shows something, the cell
+shows both pillars pixel by pixel (before: the nearer pillar took the whole cell and the farther
+edge snapped by up to 3 pixels). Numbers: **measured (X64 IDE)** unless marked **estimate**; PAL
+unless stated.
+
+### How it works (`src/view.asm`: `draw_pillars`, `cmb`)
+
+- Spare codes: 241..247 for VIEW_A, 248..254 for VIEW_B, counted from 0 at the start of every draw
+  into that buffer (`CB_NXT`, `CB_END`), so the shown screen never changes under the viewer. A
+  combined character is written to `VCHARSET + 8 * code` and, row reversed, to `CHARSET_F + 8 *
+  code` in the same loop (the mirror shows the same code in the bottom half). Code 254 ends at $2fef.
+- A cell needs combining when a pillar draws a partial cell (partial run at the left / right edge,
+  partial fill in the top row) and the cell is not empty. Full-run full-height cells replace the cell
+  as before; an empty old cell takes the new code as before (the inline test `lda (ZP_PTR),y / beq`).
+- `cmb`: new = (old AND NOT mask) OR (shade AND mask) on the rows the nearer cell fills (mask = its
+  run mask, rows from the cell bottom), old rows kept above them. If nothing of the old character
+  remains (the nearer pixels hide it) the result is the plain nearer code and the spare slot stays
+  free. If no spare code is left the result is the plain nearer code (the old rule): fallback.
+- Reuse: a pair cache (old code, new code) -> result for the whole draw (64 entries, `CT_O/N/R` at
+  $ca00..$ca7f, searched newest first). In the top row's body loop and down the rows below the
+  edge cells, the last old code and its result are kept in zero page and reused without a call
+  (the same pair repeats down a column).
+- The draw order (and so the allocation order) is: pillar by pillar far to near, row by row from
+  the top, in a row the right cell, the body cells right to left, the left cell. `tools/view_ref.py`
+  does the same (`render()`).
+- Redraw skip: unchanged. An equal draw list gives an equal picture including the combined
+  characters of that buffer (they are only rewritten when the buffer is drawn again).
+- Code and RAM: PRG 6750 bytes (M2.4c 6260), +490; the low code ends at about $1fbf (65 bytes below
+  $2000, **estimate** from 6750 - 672 bytes of data tail). Zero page $a3-$b5, RAM $ca00-$cac7.
+
+### Python reference (`tools/view_ref.py`)
+
+`screen(dl, buf)`, `render(dl, buf, spare_cap)` (codes, combined characters, statistics),
+`combined_chars()`, `pixels(screen, combined)` and `ideal_pixels(dl)` (exact per pixel picture, far to
+near, 160 x 72 per half). The CLI prints the screen and the combined characters; the 8th argument is
+the buffer (0 = A, 1 = B).
+
+- Match: `pixels(screen) == ideal_pixels(dl)` for every state without spare-code overflow:
+  12000 random states (uniform position, heading, fraction, both buffers) 0 mismatches; two random
+  walks (4000 and 15000 steps, forward and turning, both buffers) 0 mismatches.
+- Spare codes needed (allocations of an uncapped run): uniform random states 12000: 0 codes in
+  76.5 % of the states, 1: 2.7 %, 2: 17.0 %, 3: 0.7 %, 4: 2.5 %, 5+: 0.6 %, maximum 8 (4 states =
+  0.033 % overflow of 7 codes). Random walk 15000 steps: 0: 72.6 %, 1: 2.3 %, 2: 16.8 %, 3: 0.8 %,
+  4: 3.1 %, 5: 0.2 %, 6: 0.4 %, 7: 0.04 %, 8: 0.05 % (7 states = 0.047 % overflow); the walk of 4000
+  steps needed at most 6. So the fallback is rare (estimate: about 1 pass in 2000).
+
+### C64 against Python (measured, X64 IDE)
+
+Compared: the draw list, the 9 top rows of both buffers, the combined characters at $2f88.. and
+their flipped copies at $2788.., the mirror rows 11..19 where noted. All equal (0 mismatches):
+
+| State (X, Z, heading) | System | Spare codes (need / used in the screen) | Notes |
+|---|---|---|---|
+| $8080 $8080 H $4d (77) | PAL | 1 / 1 (A 241, B 248) | light pillar over a far one, first version |
+| $8080 $8080 H $4e (78) | PAL | 2 / 2 | final build |
+| $7f82 $8151 H $d1 (209) | PAL | 4 / 2 (A 243, 244; B 250, 251) | three pillars in one cell column, mirror rows checked, both buffers |
+| $7f8c $8149 H $cf (207) | PAL | 4 / 2 | final build; same state with the spare codes cut to 2 (temporary test): fallback 2, Python `spare_cap = 2` equal |
+| $8080 $8080 H $4c (76) | NTSC | 1 / 1 | |
+| $7f82 $8151 H $cf (207) | NTSC | 4 / 2, mirror rows checked | |
+
+(The earlier states were taken on builds before the last speed-ups of `cmb` and the quick paths;
+the final build was re-checked in H 78 and H 207.) A state without any shared cell is the normal
+case of the walks above (about 3 in 4 states) and the draw list and screen matched in every one of
+them.
+
+Captures (PAL, a light pillar sliding over a farther dark one, H $4e, $51, $54; NTSC, a near black
+pillar over a far one, H $cf, $d1, $d3, $d4): the edge moves smoothly, no stray cells, no flicker.
+
+### Cost (CIA probe, IRQ time included, probe and counters removed again)
+
+The probe timed the old `draw_pillars` (copy of the M2.4c code, run into the cleared buffer) and
+the new one on every redrawn pass, on the same draw list. PAL, scenario of the meter below (turn
+3 s, forward 4 s), 343 draws, cycles per `draw_pillars` call:
+
+| Draws | n | M2.4c routine | M2.4d | difference |
+|---|---|---|---|---|
+| no cell shared | 256 | 1202 | 1629 (max 3375) | +427 |
+| shared, no spare code needed (hidden / cached) | 21 | 1885 | 4467 (max 6535) | +2582 |
+| shared, spare codes built | 66 | 2012 | 4287 (max 8006) | +2275 |
+| all | 343 | 1399 | 2314 | +915 |
+
+(First version, before the cheaper empty tests and quick paths: no share +1172, shared about +2.5k.)
+A combined character costs about 600..800 cycles (**estimate**, from the numbers above: 8 rows of
+about 46 cycles plus the lookup and the bookkeeping); the walks need about 0.8 of them per pass on
+average (Python, random walk). Shared passes are about 25 % of the passes of this scenario.
+
+### Frames per pass (HUD meter and histogram, no probe, same scenario as M2.4c)
+
+PAL (M2.4c: 50 passes/s and no 2-frame pass in every phase):
+
+| Phase | passes, frames | passes/s | 2-frame passes |
+|---|---|---|---|
+| b turn 3 s | 152, 152 | 50.0 | 0 (0 %) |
+| c forward 4 s | 198, 201 | 49.3 | 3 (1.5 %) |
+| d zig-zag 8.4 s | 403, 422 | 47.7 | 19 (4.7 %) |
+
+NTSC (floor 20 %, M2.4c 19.5 % / 19.7 %):
+
+| Phase | passes, frames | passes/s | 2-frame passes |
+|---|---|---|---|
+| b turn 3 s | 150, 180 | 50.0 | 30 (20.0 %) |
+| c forward 4 s | 197, 239 | 49.5 | 42 (21.3 %) |
+| d zig-zag 8.4 s | 407, 503 | 48.5 | 96 (23.6 %) |
+
+So M2.4d costs a few passes one more frame in the busiest phases (PAL zig-zag 4.7 %, NTSC 4 points
+over the floor); trajectories differ from run to run (a few percent), but PAL had none at all
+before. Speed: right 1000 ms = heading $25 (37 steps, input timing +-1); up 2000 ms after it from
+the start = X $8080 -> $8280, Z $8080 -> $8210 = 650 units (open path).
+
+### Not done / ideas
+
+- A cache of combined characters that survives the draw (keyed by static old code and new code,
+  slots assigned by use) would skip most builds while pillars slide; not built (the picture would
+  depend on the history of draws, which makes the Python check much harder).
+- The row loop of `cm_miss` (8 rows, about 46 cycles each) could be specialised for a fully
+  filled nearer cell (rows below the top row, the common case), about 10 % of a build (estimate).
+- Cheaper no-share path: skip the empty-cell tests of a pillar whose columns do not meet those of any
+  earlier pillar (needs the old plain loops as a second copy: about 230 bytes, 65 left below $2000).
+
+## M2.4e memory layout: VIC data in bank 3
+
+All VIC data moved to bank 3 (`$c000-$ffff`) and the tables that were at `$c000-$cacf` moved down
+by `$0c00` to `$b400-$becf`; the full map is in `docs/MEMORY.md` and `main.asm`. Only constants,
+the bank switch (`$dd00` bits = `%00`, done just before `irq_init`) and the table addresses
+changed; the PRG is still 6750 bytes (measured, X64 IDE build), 0 errors, 0 warnings. Code room is
+now `$1fc0-$3fff` (8256 bytes; it was 65 bytes below `$2000`).
+
+Method notes in the older sections that name `$c610`, `$c680`, `$2f88`, `$2788`, `$3000/$3400`
+refer to the old layout: draw list `$ba10..`, histogram `$ba80..`, combined characters `$ef88..`
+(flipped `$e788..`), screens `$c000` (A) / `$c400` (B).
+
+### Checks (measured, X64 IDE, C64 against Python)
+
+- Start view (PAL, X $8080 Z $8080 H 0): draw list, top 9 rows and 5 mirror rows of buffer A equal
+  `tools/view_ref.py`; all 241 static characters of `VCHARSET` equal the Python charset. `$dd00`
+  read back `$94` (bank 3).
+- PAL, H $69, X $8332 Z $7c41 (2 combined characters used per buffer): draw list, top 9 rows of
+  both buffers, 5 mirror rows (buffer A), the combined characters (`$ef88`, `$efc0`) and their
+  flipped copies (`$e788`, `$e7c0`) equal.
+- All 241 flipped characters of `CHARSET_F` equal the reversed Python characters (read in two PAL
+  runs, 128 + 113 characters).
+- NTSC, H $57, X $85e2 Z $77f8: draw list and top 9 rows of both buffers equal.
+- Self-test: the 8 products at `$b800` as expected; `HASH_OUT $b810` and `HASHZ_OUT $b910` equal to
+  `tools/pillar_map.py` PX / PZ bytes (256 of 256 each).
+- Captures PAL and NTSC: HUD text, colours, horizon and pillars look as before; no glitch or flicker
+  seen in the captures (frame captures only, not a hardware check).
+
+### Frames per pass (HUD histogram, no probe; scenario: turn 3 s, forward 4 s, zig-zag 8.4 s)
+
+The zig-zag here is 600 ms up, then 600 ms left or right, 14 steps (a different trajectory from the
+earlier sections, as trajectories always are).
+
+| System, phase | passes | 2-frame passes | M2.4d |
+|---|---|---|---|
+| PAL turn | 144 | 0 | 152, 0 |
+| PAL forward | 200 | 0 | 198, 0 |
+| PAL zig-zag, run 1 | 396 | 30 (7.6 %) | 403, 19 (4.7 %) |
+| PAL zig-zag, run 2 | 425 | 0 | |
+| NTSC turn | 151 | 30 (19.9 %) | 150, 30 (20.0 %) |
+| NTSC forward | 196 | 45 (23.0 %) | 197, 42 (21.3 %) |
+| NTSC zig-zag | 412 | 95 (23.1 %) | 407, 96 (23.6 %) |
+
+PASS/S reads 50 on the HUD in the PAL phases and 49-50 on NTSC. The two PAL zig-zag runs of the same
+input differ (30 and 0 two-frame passes), so the spread is the trajectory; the code and its cycle
+counts are unchanged (only constants moved) and the VIC bank does not change the CPU's cycles.
+
+### Speed and collision (measured, PAL)
+
+Right 1000 ms: heading $24 (36 steps). Then up 2000 ms in open space: X $8080 -> $8276, Z $8080 ->
+$821f = 651 units (M2.4d: 650). From the start, heading 0, up 2000 ms: X $80d1, Z $8288 = 526 units,
+the probe slides around the pillar ahead (as before: 526) and ends outside the pillars.

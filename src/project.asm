@@ -61,16 +61,16 @@
 ;
 ; Draw list (live RAM, also the debug dump; DL_* are 16-byte arrays, index 0 =
 ; farthest, painter's order):
-;   $c610 DL_COUNT  number of entries (0..MAX_DRAW)
-;   $c620 DL_L      left edge x in pixels (0..159)
-;   $c630 DL_R      right edge x in pixels (DL_L..159)
-;   $c640 DL_HALF   half height in pixel rows (1..72)
-;   $c650 DL_COLOR  shade base character code (COL_NEAR 1, COL_MID 81, COL_FAR 161)
-;   $c660 DL_DEPTH  d, 16-unit steps (sort key)
+;   $ba10 DL_COUNT  number of entries (0..MAX_DRAW)
+;   $ba20 DL_L      left edge x in pixels (0..159)
+;   $ba30 DL_R      right edge x in pixels (DL_L..159)
+;   $ba40 DL_HALF   half height in pixel rows (1..72)
+;   $ba50 DL_COLOR  shade base character code (COL_NEAR 1, COL_MID 81, COL_FAR 161)
+;   $ba60 DL_DEPTH  d, 16-unit steps (sort key)
 ; If more than MAX_DRAW pillars qualify, the farthest are dropped.
-; Pillar list (64 each, count in pl_count): $c700 PL_RX, $c740 PL_RZ, $c780 PL_AX,
-; $c7c0 PL_LX, $c800 PL_AZ, $c840 PL_LZ. Survivors with their terms (64 each, count in
-; V_SVN): $c900 SV_DL, $c940 SV_DH, $c980 SV_LL, $c9c0 SV_LH.
+; Pillar list (64 each, count in pl_count): $bb00 PL_RX, $bb40 PL_RZ, $bb80 PL_AX,
+; $bbc0 PL_LX, $bc00 PL_AZ, $bc40 PL_LZ. Survivors with their terms (64 each, count in
+; V_SVN): $bd00 SV_DL, $bd40 SV_DH, $bd80 SV_LL, $bdc0 SV_LH.
 ; Heading tables $5400-$b3ff (see TB_* below).
 ;
 ; Zero page used: $02-$24 (free; BASIC/KERNAL are out; $16 belongs to src/view.asm),
@@ -90,25 +90,25 @@ COL_NEAR = 1
 COL_MID = 81
 COL_FAR = 161
 
-DL_COUNT = $c610
-DL_L = $c620
-DL_R = $c630
-DL_HALF = $c640
-DL_COLOR = $c650
-DL_DEPTH = $c660
+DL_COUNT = $ba10
+DL_L = $ba20
+DL_R = $ba30
+DL_HALF = $ba40
+DL_COLOR = $ba50
+DL_DEPTH = $ba60
 
-PL_RX = $c700
-PL_RZ = $c740
-PL_AX = $c780
-PL_LX = $c7c0
-PL_AZ = $c800
-PL_LZ = $c840
-PL_CI = $c880           ; cell index RZ * 9 + RX (arc table)
+PL_RX = $bb00
+PL_RZ = $bb40
+PL_AX = $bb80
+PL_LX = $bbc0
+PL_AZ = $bc00
+PL_LZ = $bc40
+PL_CI = $bc80           ; cell index RZ * 9 + RX (arc table)
 S_RB = $a2              ; 9 * RZ of the row being listed (zero page)
-SV_DL = $c900
-SV_DH = $c940
-SV_LL = $c980
-SV_LH = $c9c0
+SV_DL = $bd00
+SV_DH = $bd40
+SV_LL = $bd80
+SV_LH = $bdc0
 
 ; Heading tables, 256 headings: AS / LS arrays 32 bytes a heading (low bytes, high bytes in
 ; a second region $2000 higher), RS arrays 16 bytes a heading (9 used).

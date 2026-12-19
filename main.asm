@@ -13,23 +13,15 @@
 ;
 ; Build target "main": origin $0801 (BASIC stub "10 SYS2061"), entry "start".
 ; Memory map:
-;   $0801-            BASIC stub, code, data (must end below $2000; M2.3: about
-;                     $1d00, see docs/PERFORMANCE.md)
-;   $2000-$27ff       flipped view charset (CHARSET_F): every character of
-;                     VCHARSET with its 8 rows reversed, built at start; shown for
-;                     the bottom half of the view (rows 11-19) by irq_horizon
-;   $2800-$2f87       view charset (VCHARSET): 241 generated characters, code 0
-;                     empty, then pillar fragments (see src/view.asm); the view
-;                     screens use only these codes
-;   $0400-$07e7       HUD screen: rows 0-1 and 20-24 (text), always $d018 $1e
-;   $3000-$33e7       view screen A, $3400-$37e7 view screen B (rows 2-19 are
-;                     the view; the other rows of A/B are unused)
-;   $3800-$3fff       HUD charset (CHARSET): ROM charset copy made at start
-;   $d800             colour RAM: view rows 2-19 = VIEW_COLOR (8, multicolour
-;                     cell, %11 colour 0 black) written once at start; text
-;                     cells use colours 1/7 (below 8: hires text)
-;   $c000-$cfff       RAM tables (src/math.asm, src/project.asm); $c610 draw
-;                     list, $c680 frame-meter histogram, $c700 pillar list
+; M2.4e layout: all VIC data lives in VIC bank 3 ($c000-$ffff, $dd00 bits 0-1 = %00), so
+; the code can grow from $0801 up to $3fff. The VIC sees RAM in the whole bank (also under
+; the I/O area at $d000-$dfff); the CPU writes there only with I/O banked out, so nothing
+; the main loop writes lives in $d000-$dfff. See docs/MEMORY.md.
+;   $0801-            BASIC stub, code, variables, then the data tail (sin, hash, collision
+;                     tables, cull arc; loaded last, sin/hash/coll copied to $5000 at start).
+;                     Code room: up to $3fff (the first table, RING_PX, is at $4000)
+;   $0400-$07ff       free (was the HUD screen)
+;   $2000-$3fff       free (code room; was the view charsets and screens)
 ;   $4000-$41ff       M2.4 ring cache of the pillar cells (RING_PX $4000, RING_PZ
 ;                     $4100, src/project.asm); $4200-$427f per-buffer saved draw
 ;                     lists (SV_*, src/view.asm)
@@ -37,37 +29,64 @@
 ;                     $4500), generated at start by rcp_init (src/project.asm)
 ;   $4600-$4fff       M2.4b half-width tables hw[n][i] = 5 R >> (9 - n), n = -1..3,
 ;                     a low and a high page each, also made by rcp_init
-;   $c800-$cfff       also holds the fine tables (index 16..31 of the AS/AC pages)
 ;   M2.4c: $5000-$535f  sin_table (320), hash_table (256), coll_recip (96+), copied at
 ;                     start from the PRG end (sin_src/hash_src/coll_src)
 ;   M2.4c: $5400-$b3ff  per-heading product tables of all 256 headings, built at start by
 ;                     tb_init (about 24 KB: AS $5400, AS high $7400, RS $9400, RS high $a400)
-;   M2.4c: $c700-$c8bf  pillar list (PL_*, now with PL_CI at $c880), $c900-$c9ff survivors
-;   M2.4c: $c900-$c9ff  survivor list of the pass (SV_DL/DH/LL/LH)
+;   M2.4e: $b400-$becf   the tables that were at $c000-$cacf, all moved down by $0c00 (same
+;                     page offsets):
+;                     $b400-$b5ff SQ_LO, $b600-$b7ff SQ_HI (src/math.asm)
+;                     $b800-$ba0f self-test output (TEST_OUT, HASH_OUT $b810, HASHZ_OUT $b910)
+;                     $ba10-$ba6f draw list (DL_*, src/project.asm)
+;                     $ba80-$bac7 frame-meter histogram (HIST_*, FS_*, src/hud.asm)
+;                     $bb00-$bcbf pillar list (PL_*), $bd00-$bdff survivor list (SV_D*, SV_L*)
+;                     $be00-$becf pair cache and build buffer of the combined characters
+;                     $bed0-$bfff free (304 bytes)
+;   $c000-$c3e7       view screen A (VIEW_A), $c400-$c7e7 view screen B (VIEW_B); rows
+;                     2-19 are the view, the other rows are unused. Sprite pointers of
+;                     the future M3 sprites would sit at $c3f8 / $c7f8
+;   $c800-$cbe7       HUD screen (SCREEN): rows 0-1 and 20-24 (text), always $d018 $2c
+;   $cc00-$cfff       reserved for sprite data (16 blocks of 64 bytes, pointers $30-$3f),
+;                     unused now
+;   $d000-$dfff       I/O (colour RAM $d800: view rows 2-19 = VIEW_COLOR (8, multicolour
+;                     cell, %11 colour 0 black) written once at start; text cells use
+;                     colours 1/7 (below 8: hires text)). The RAM below it is not used
+;   $e000-$e7ff       flipped view charset (CHARSET_F): every character of
+;                     VCHARSET with its 8 rows reversed, built at start; shown for
+;                     the bottom half of the view (rows 11-19) by irq_horizon
+;   $e800-$ef87       view charset (VCHARSET): 241 generated characters, code 0
+;                     empty, then pillar fragments (see src/view.asm); the view
+;                     screens use only these codes, plus
+;   $ef88-$eff7       M2.4d spare codes 241-247 (VIEW_A) and 248-254 (VIEW_B): combined
+;                     characters built by draw_pillars (and their flipped copies in
+;                     CHARSET_F at $e788-$e7f7)
+;   $f000-$f7ff       HUD charset (CHARSET): ROM charset copy made at start
+;   $f800-$fff9       free (2042 bytes); $fffa-$ffff our vectors (NMI, reset, IRQ)
 ;   M2.4c: src/cullarc.inc  arc table of the coarse cull (162 bytes, after the code)
 ;   zero page $02-$27 (view), $47-$57 (draw_pillars, charset generator),
 ;                     $58-$6b (M2.4 scan scratch and redraw box),
 ;                     $6c-$84 (M2.4b projection scratch),
 ;                     $85-$a2 (M2.4c heading table pointers, player term, row base),
+;                     $a3-$b6 (M2.4d combined characters, src/view.asm),
 ;                     $e0-$e6, $eb-$ef (world), $f0-$f4 (math),
 ;                     $f7-$fe (text/screen pointers)
 ; $01 = $35: BASIC and KERNAL banked out, our own IRQ/NMI vectors at $fffa-$ffff.
-; VIC bank 0 ($dd00 = 3): the VIC sees RAM at $0400/$2000/$2800/$3000/$3400/$3800.
+; VIC bank 3 ($dd00 bits 0-1 = %00): the VIC sees RAM at $c000-$ffff (no character ROM there).
 
-SCREEN = $0400          ; HUD/title screen
+SCREEN = $c800          ; HUD/title screen
 COLOR = $d800
 COLOR_OFFSET_HI = >(COLOR-SCREEN)
-VIEW_A = $3000
-VIEW_B = $3400
-CHARSET = $3800         ; HUD charset (ROM copy)
-VCHARSET = $2800        ; view charset (generated by gen_view_charset, src/view.asm)
-CHARSET_F = $2000       ; vertically flipped copy of VCHARSET (VIC sees RAM there)
+VIEW_A = $c000
+VIEW_B = $c400
+CHARSET = $f000         ; HUD charset (ROM copy)
+VCHARSET = $e800        ; view charset (generated by gen_view_charset, src/view.asm)
+CHARSET_F = $e000       ; vertically flipped copy of VCHARSET = VCHARSET - $800 (src/view.asm cmb)
 
-; $d018 = screen address / $400 << 4 | charset address / $800 << 1
-D018_HUD = $1e          ; screen $0400, charset $3800
-D018_A = $ca            ; screen $3000, charset $2800
-D018_B = $da            ; screen $3400 (D018_A xor $10)
-D018_FLIP = $02         ; xor: charset $2800 (bits 1-3 = 5) <-> $2000 (= 4)
+; $d018 = (screen address - bank) / $400 << 4 | (charset address - bank) / $800 << 1
+D018_HUD = $2c          ; screen $c800 (2), charset $f000 (6)
+D018_A = $0a            ; screen $c000 (0), charset $e800 (5)
+D018_B = $1a            ; screen $c400 (D018_A xor $10)
+D018_FLIP = $02         ; xor: charset $e800 (bits 1-3 = 5) <-> $e000 (= 4)
 
 ; view characters: code 0 = empty, see src/view.asm for the others
 CH_EMPTY = 0            ; all pixels %00 = background ($d021 sky/ground)
@@ -108,7 +127,7 @@ start:
     txs
     lda #$35
     sta $01
-    jsr copy_tables         ; M2.4c: the data tables at the end of the PRG -> $5000 (before $2000+ is written)
+    jsr copy_tables         ; the data tables at the end of the PRG -> $5000 (first: the tail may load over $4000+)
     lda #$7f
     sta $dc0d
     sta $dd0d
@@ -128,19 +147,10 @@ start:
     sta back_off            ; drawing goes to VIEW_B first, VIEW_A is shown
     lda #D018_A
     sta view_d018
-    ; VIC bank 0 (bits 0-1 of $dd00 = %11, both lines outputs)
-    lda $dd02
-    ora #3
-    sta $dd02
-    lda $dd00
-    ora #3
-    sta $dd00
     lda #$1b
     sta $d011
     lda #$d8                ; multicolour on, 40 columns
     sta $d016
-    lda #D018_HUD
-    sta $d018
     lda #MID_COLOR
     sta $d022
     lda #FAR_COLOR
@@ -177,6 +187,16 @@ no_selftest:
     jsr mirror_view_a       ; bottom halves start empty too
     jsr clear_view_b
     jsr mirror_view_b
+    ; Switch to VIC bank 3 ($c000-$ffff) only now, when its screens and charsets are ready
+    ; (bits 0-1 of $dd00 = %00, both lines outputs), then the HUD screen and charset.
+    lda $dd02
+    ora #3
+    sta $dd02
+    lda $dd00
+    and #$fc
+    sta $dd00
+    lda #D018_HUD
+    sta $d018
     jsr irq_init
     cli
 
@@ -338,9 +358,10 @@ fc_n2:
     .include "src/tables.inc"
 
 ; M2.4c: the data tables (sin, hash, collision reciprocal; 672 bytes, src/*tab.inc, included
-; at the very end of the PRG so they may load above $2000) are copied to SIN_HOME at the
-; start, before the charsets are generated into $2000-$2fff over them. The code refers to
-; them at their home addresses (sin_table, hash_table, coll_recip, cos_table).
+; at the very end of the PRG, so the code may grow to $3fff and the tail then loads from
+; $4000 on, over the tables of M2.4) are copied to SIN_HOME first thing at the start, before
+; anything writes $4000+. The tail must end below $5000 (the copy runs upwards). The code
+; refers to the tables at their home addresses (sin_table, hash_table, coll_recip, cos_table).
 SIN_HOME = $5000
 sin_table = SIN_HOME
 hash_table = sin_table + 320

@@ -84,8 +84,8 @@ Game design: [docs/DESIGN.md](docs/DESIGN.md). Status words used below: **done**
   pixels. Drawn far to near.
 - Cheaper drawing for M2: draw only the top half and make the bottom half a mirrored copy
   through a vertically flipped charset (pillars are symmetric about the horizon); redraw only
-  what changed; scan only the newly entered row or column of cells on a crossing. Bank choice
-  (stay in bank 0 or move to bank 1) is decided with the sprites.
+  what changed; scan only the newly entered row or column of cells on a crossing. Bank 3
+  chosen (M2.4e, `docs/MEMORY.md`); `$cc00-$cfff` is reserved for sprites.
 - Saucers, missiles, shots, explosions, gate: hardware sprites, scaled by choosing one of
   several pre-drawn sizes plus X/Y expand. More than 8 objects -> multiplexer (needed in boss
   waves only).
@@ -128,7 +128,7 @@ All measured in X64 IDE unless marked.
 
 ## M2 details (next)
 
-Done so far: 1, 2, 3, 3b, 3c and the pillar spacing (checkerboard cells); next 3d.
+Done so far: 1, 2, 3, 3b-3e and the pillar spacing (checkerboard cells); next 3f.
 
 1. Partial characters for pillar edges (left/right) and ends (top/bottom), generated tables;
    Python reference for the screen it should produce.
@@ -138,13 +138,18 @@ Done so far: 1, 2, 3, 3b, 3c and the pillar spacing (checkerboard cells); next 3
    16-unit steps); 3c. cost reduction at 1 MHz with the picture unchanged; 3d. combined
    characters built on the fly where two pillars share an edge cell (today the nearer pillar
    takes the whole cell, so the farther edge snaps by up to 3 px); a few spare codes per
-   buffer, written to both charsets, fallback to the old rule when they run out.
+   buffer, written to both charsets, fallback to the old rule when they run out; 3e. memory
+   layout: VIC data moved to bank 3, code room up to `$3fff` (docs/MEMORY.md); 3f. win back
+   the cost of the combined characters (PAL zig-zag 2-frame passes 0% -> ~5%).
 4. Revisit the near limit (80 units) and the player radius (56) once pillars can be drawn
    taller than 9 rows each side.
 5. Frame rate option (decided 2026-12-19): stock C64 runs a fixed 25 fps (PAL) / 30 fps
    (NTSC) pace; 50 / 60 fps is for the C64 Ultimate with turbo. Optimise at 1 MHz first,
    without visual compromises, before relying on the lower rate.
 6. Upload script and a first run on the real Ultimate; read the frame meter there.
+   First run done 2026-12-19 (commit b68e9fa, X64 IDE Run on C64U, PAL, turbo off): runs
+   fine, PASS/S 50, no glitch at the horizon charset switch (observed by the user on the
+   real Ultimate 64-II, firmware 3.15a). Upload script still to do.
 
 ## Open questions
 

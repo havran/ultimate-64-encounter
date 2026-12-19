@@ -4,7 +4,7 @@
 Reads the hash table from src/hashtab.inc so it uses exactly the data the
 6502 code uses. Usage: python -I tools/pillar_map.py [cx0 cz0 [size]]
 Default: the 16x16 area 120..135 around the start cell (128,128), which is
-what the SELFTEST hash test writes to $c410 (PX) and $c510 (PZ): one byte per
+what the SELFTEST hash test writes to $b810 (PX) and $b910 (PZ): one byte per
 cell, index = (cz - 120) * 16 + (cx - 120), 0 = empty.
 """
 import os

@@ -57,11 +57,11 @@ START_POS = START_CELL * 256 + 128
 ; between two pillars (src/collide.asm), so every gap is passable.
 PILLAR_DENSITY = 104
 
-; Self-test output (SELFTEST = 1): PX bytes at $c410, PZ bytes at $c510, one
+; Self-test output (SELFTEST = 1): PX bytes at $b810, PZ bytes at $b910, one
 ; per cell of the 16x16 area HT_X0..+15 / HT_Z0..+15, index
 ; (cz - HT_Z0) * 16 + (cx - HT_X0), 0 = empty cell.
-HASH_OUT = $c410
-HASHZ_OUT = $c510
+HASH_OUT = $b810
+HASHZ_OUT = $b910
 HT_X0 = 120
 HT_Z0 = 120
 
