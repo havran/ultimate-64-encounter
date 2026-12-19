@@ -540,8 +540,9 @@ mul_us  jsr mul_u8
         sta MUL_HI
 +       rts
 
-; ------------------------------------------------------------ one pillar, cell fx, fz, place PA_PX, PA_PZ
-pillar  lda PA_PX
+; ------------------------------------------------------------ a point: cell fx, fz of the window, place PA_PX, PA_PZ in it
+; -> c8, its middle on the screen (1/8 pixel), hw, half the width of a pillar there, fd; carry set: not in view
+project lda PA_PX
         lsr
         lsr
         lsr
@@ -582,7 +583,8 @@ pillar  lda PA_PX
         bcs pi_out
         cmp #2
         bcs +
-pi_out  rts                     ; too close, or hidden in the mist
+pi_out  sec                     ; too close, or hidden in the mist
+        rts
 +       sta fd
         lda #0
         sec
@@ -624,6 +626,7 @@ pi_out  rts                     ; too close, or hidden in the mist
 +       cmp t24
         beq +
         bcc +
+        sec
         rts
 +
         lda dep + 1             ; depth into 8192..16383
@@ -706,6 +709,7 @@ pi_l    sta t24
         lda nn
         cmp #4
         bne +
+        sec
         rts
 +       jsr double
 pi_rcp  lda dep + 1             ; 1 / depth
@@ -803,14 +807,20 @@ pi_rcp  lda dep + 1             ; 1 / depth
         dex
         bne -
 
-        lda c8                  ; left and right edge
+        lda c8
         clc
         adc #<644
         sta c8
         lda c8 + 1
         adc #>644
         sta c8 + 1
-        lda c8
+        clc
+pi_gone rts
+
+; ------------------------------------------------------------ one pillar, the same
+pillar  jsr project
+        bcs pi_gone
+        lda c8                  ; left and right edge
         sec
         sbc hw
         sta lft

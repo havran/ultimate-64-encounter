@@ -4,7 +4,7 @@
 ; The CPU writes the border colour in step with the raster beam. The lock to the raster, the delay
 ; macros and the 63 cycles for 8 hires pixels come from our own c64hover (mega/hires.asm, MIT).
 ; New here: no picture is stored. A line is one of some 60 patterns of 160 colour numbers, and
-; every line has its own table of 128 colours (see gen_scene.py). The patterns of the next picture
+; has one of 28 tables of 128 colours (see gen_scene.py). The patterns of the next picture
 ; are built while the beam is outside the picture, from the top down to the horizon: a new one where a
 ; pillar begins or gets wider (their tops are round), then copies of them with hills, clouds, sun and stars
 ; for the 34 lines that show some.
@@ -90,7 +90,7 @@ X0WAIT  = 1030          ; from the start of line TOPLINE (about) to the slide
 LINEWAIT = LINECYC - 2520 - 704
 MOODS   = 4
 MATS    = 25            ; pillar materials
-HILL    = 4 * (1 + MATS) ; colour numbers behind those: hills lit, dark, clouds, sun, stars
+HILL    = 4 * (1 + MATS) ; colour numbers behind those: hills lit, dark, clouds, sun, stars, one each; the last 16: palette
 STARS   = 2 * MATS + 5  ; places in the record of a mood (pairs, shares, hills .. sun, then these)
 SKY     = 2 * MATS + 6  ; sky, ground, mist, haze, low sky, mist in it, middle of the sky
 KEYLEN  = 64
@@ -98,7 +98,12 @@ HILLS   = 12            ; lines with hills
 MIST    = 6             ; lines of mist between them and the horizon
 ROWS    = 22            ; lines with clouds, sun, stars
 
-TABLES  = $2000         ; the colours of every line, 128 bytes each
+TABLES  = $2000         ; the colours of the lines, 128 bytes each: 7 kinds of background * 4 rows of the dots
+KINDS   = 7
+PANEL   = $4000         ; the lines of the panel below the view, a page each
+SPAREP  = $5600         ; 18 more pages for patterns; before that the images come from here
+IMG     = $d000         ; the images of the objects (RAM under the I/O area)
+COLS    = 31            ; their empty column
 SKYP    = $6800         ; the patterns of lines with clouds, sun, stars, a page each
 DAY     = $8000
 SKYDATA = DAY + MOODS * KEYLEN   ; a page boundary: hills, ring of 1024 + 160
@@ -209,6 +214,20 @@ start   sei
         inx
         bne -
 +
+        ldx #0                  ; the images to their place, the panel stays where it is
+        ldy #16
+        lda #$34
+        sta $01
+-       lda SPAREP,x
+im_to   sta IMG,x
+        inx
+        bne -
+        inc im_to - 1
+        inc im_to + 2
+        dey
+        bne -
+        lda #$35
+        sta $01
         jsr mul_init
         jsr world_init
         ldx #159
@@ -221,6 +240,7 @@ start   sei
         jsr newmood
         jsr field
         jsr build
+        jsr objects
         jmp frame
 
 ; ------------------------------------------------------------ one picture
@@ -277,6 +297,7 @@ shown   inc frames
         jsr drifting
         jsr field
         jsr build
+        jsr objects
         lda cutting
         bne sh_cut
         ; how long that took: the raster line now, counted from the picture's end
@@ -395,14 +416,19 @@ newmood lda haspal
         sta kp + 1
         sta ks + 1
         inc cutting
-        lda #LINES - 1
+        lda #4 * KINDS - 1
         sta gl
-gl_line ldx gl
-        lda tablo,x
+gl_line lda gl
+        lsr
+        tax
+        lda #0
+        ror
         sta dst
-        lda tabhi,x
-        sta dst + 1
         txa
+        clc
+        adc #>TABLES
+        sta dst + 1
+        lda gl
         and #3
         asl
         asl
@@ -411,8 +437,12 @@ gl_line ldx gl
         lda bayer + b,x
         sta thr + b
         .next
-        ldx gl
-        ldy kinds,x
+        lda gl
+        lsr
+        lsr
+        clc
+        adc #SKY
+        tay
         lda (kp),y
         sta back
         ldy #0
@@ -436,17 +466,26 @@ gl_line ldx gl
         bne +
         lda back
 +       ldy dofs
-        jsr same4
-        sty dofs
+        sta (dst),y
+        inc dofs
         inc msrc
         lda msrc
         cmp #STARS + 1
         bne -
+        ldx #15                 ; the palette itself, for objects and text
+-       txa
+        ldy haspal
+        bne +
+        lda plain,x
++       ldy gl_to,x
+        sta (dst),y
+        dex
+        bpl -
         dec gl
         lda gl
-        cmp #$ff
-        bne gl_line
-        rts
+        bmi +
+        jmp gl_line
++       rts
 
 same4   .for b = 0, b < 4, b += 1
         sta (dst),y
@@ -454,16 +493,10 @@ same4   .for b = 0, b < 4, b += 1
         .next
         rts
 
-kinds                           ; what is behind everything: sky, mist, haze, ground
-        .for c in "TTTTTTTTTTTTTTTTTTSTTSTSTSSSSSSSSSSSSSLSSLSLSLLSLLLLLLLLLLLVLLVLVV" ; (SKYWARD in gen_scene.py)
-        .byte SKY + (c == "T" ? 0 : c == "S" ? 6 : c == "L" ? 4 : 5)
+gl_to   .for c = 0, c < 16, c += 1
+        .byte 112 + c
         .next
-        .cerror * - kinds != HALF - MIST, "another number of lines"
-        .fill MIST, SKY + 2
-        .for c in "MMMMHMHHHHGHHGGH"    ; (THIN in gen_scene.py)
-        .byte SKY + (c == "M" ? 2 : c == "H" ? 3 : 1)
-        .next
-        .fill kinds + LINES - *, SKY + 1
+plain   .byte 0, 1, 14, 7, 14, 6, 3, 13, 5, 2, 9, 11, 11, 12, 15, 1    ; (PLAIN in gen_scene.py)
 bayer   .byte 1, 9, 3, 11, 13, 5, 15, 7, 4, 12, 2, 10, 16, 8, 14, 6
 
 ; the four colours of material Y
@@ -572,6 +605,13 @@ bd_same lda #HALF
         sta PATNO + HALF - 1,x
         dec level
         bne bd_lev
+        ldx #LINES - VIEWH - 1  ; the panel
+-       txa
+        clc
+        adc #>PANEL
+        sta PATNO + VIEWH,x
+        dex
+        bpl -
         jmp skies
 
 pgs     .for b = $e0, b < $100, b += 1
@@ -581,6 +621,13 @@ pgs     .for b = $e0, b < $100, b += 1
         .byte b
         .next
         .cerror * - pgs != MAXP, "another number of pages"
+        .for b = >SPAREP, b < >SKYP, b += 1     ; only for lines with objects
+        .byte b
+        .next
+        .for b = 4, b < 8, b += 1
+        .byte b
+        .next
+        .cerror * - pgs != POOL, "another number of pages"
 
 ; pillar X in line `level`: what it has more than in the line above
 draw    lda FRANK,x
@@ -818,10 +865,8 @@ hl_row  lda #HALF - MIST
 hl_col  lda (hp),y              ; height, bit 7: the dark side
         asl
         tax                     ; 2 * height
-        lda #HILL / 4
+        lda #HILL
         adc #0                  ; (carry: dark)
-        asl
-        asl
         sta colour
         lda OWN,y
         bne hl_own
@@ -982,15 +1027,16 @@ slide   .fill 16, $c9
         jmp line
 
         .align 256
+rowkind = binary("scene_rows.bin")      ; number of every line's table
 tablo   .for y = 0, y < LINES, y += 1
-        .byte <(TABLES + y * 128)
+        .byte <(TABLES + rowkind[y] * 128)
         .next
         .align 256
 classes .for x = 0, x < 256, x += 1
         .byte x & 3
         .next
 tabhi   .for y = 0, y < LINES, y += 1
-        .byte >(TABLES + y * 128)
+        .byte >(TABLES + rowkind[y] * 128)
         .next
 
 ; ------------------------------------------------------------ one line: 160 pixels, 4 in 63 cycles
@@ -1024,7 +1070,14 @@ line_x  .cerror (>line_x) != (>*), "branch"
         * = TABLES              ; used once, before the tables are made
         .include "lead.asm"
 oldmoods .binary "scene_old.bin"
-        .cerror * > SKYP, "the first screen is too long"
+        .cerror * > TABLES + KINDS * 4 * 128, "the first screen is too long"
+        * = TABLES + KINDS * 4 * 128
+        .include "objects.asm"
+        .cerror * > PANEL, "the game's code is too long"
+        * = PANEL
+        .binary "scene_panel.bin"
+        .cerror * != SPAREP, "the panel has another size"
+        .binary "scene_img.bin", 0, 4096
         * = SKYP + 256 * ROWS
         .include "palette.asm"
         .cerror * > DAY, "no room for the palettes"
@@ -1053,4 +1106,6 @@ SHADEH  = RCPL + 2837
 sin_table = sin_src
 hash_table = hash_src
 coll_recip = coll_src
+        .align 256
+IMG2    .binary "scene_img.bin", 4096
         .cerror * > HILLP, "the field overlaps the patterns of the hills"

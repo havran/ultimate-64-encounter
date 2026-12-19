@@ -11,9 +11,10 @@ The display shows 160 x 144 pixels, every one in any of the 16 colours. A pictur
   * a "pattern" is one line of 160 colour numbers (0..127); plain lines are the same until a pillar gets wider
     or a new one begins, so a picture has some 20 of them, and one for each of the 34 lines that show
     something in the sky;
-  * every screen line has its own table of 128 colours.
+  * a screen line has a table of 128 colours; there are 28: 7 kinds of background, 4 rows of the dots.
 Colour number = 4 * material + dot class (0..3). Materials: 0 sky / ground, 1.. pillars (1 + fog * SHADES +
-shade), then hills (lit, dark), clouds (top, bottom), sun / moon, stars.
+shade). Then one number each: hills (lit, dark), clouds (top, bottom), sun / moon, stars; the last 16 are the
+colours of the palette, for shots and enemies.
 Everything but the pillars has plain colours. A mood gives the pillar materials two colours and the share of
 the second in 1/16 (4 x 4 ordered dither); the C64 makes the line tables from that. The dots of a pillar
 stick to it.
@@ -21,6 +22,7 @@ Mist lies on the horizon, in plain lines, thinner and thinner on the ground; the
 pillars fade to nearly its colour. In the last cell before they end they are lower and lower, so that a new one
 rises out of the mist. A pillar must look solid: it never has a colour of the sky, ground, mist or hills, and its
 dots mix only colours that are close to each other (checked in main).
+Objects are images, scaled line by line into the patterns; the lines below the view are a panel with text.
 The sky's things lie on a ring of 1024 pixels, TURN pixels a heading; the clouds also drift.
 """
 import math
@@ -50,21 +52,24 @@ PAL = [0x000000, 0xf7f7f7, 0x8d2f34, 0x6ad4cd, 0x9835a4, 0x4cb442, 0x2c29b1, 0xe
 RGB = [((c >> 16) & 255, (c >> 8) & 255, c & 255) for c in PAL]
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
-# Four moods with a palette of their own. Every one uses the numbers the same way: 0 black (the border),
-# clouds, sky (middle), sun / moon, sky (top, low), mist, haze, ground, hills (lit, dark), a pillar's 5 shades.
+# Four moods with a palette of their own. Black (the border), WHITE, YELLOW and RED are the same in all of them, for
+# text, radar, shots and warnings. The others: 2 sky (middle), 4, 5 sky (top, low), 6 mist, 7 haze, 8 ground,
+# 10 hills, 11..15 a pillar's shades. One side of the hills shares a colour with the sky.
+WHITE, YELLOW, RED = 1, 3, 9
+FIXED = {0: "000000", WHITE: "ffffff", YELLOW: "ffe468", RED: "f03c30"}
 OWN = [
-    dict(name="day", stars=0, clouds=(1, 6), colours="000000 ffffff 6a9ae0 ffe66e 4a80d4 8cb6ec cfe2f0 a6cf98 5fa64c 7d92b4 5f769c"
-                                      " 35323f 5f5d6c 8c8c9a b5bac6 efe8da"),
-    dict(name="sunset", stars=0, clouds=(1, 9), colours="000000 ffcf98 a8566e fff0a8 84487c cc6660 f4b078 a4644e 54382e 8c4a70 643862"
-                                         " 2c1a26 66303e 96524a cc8058 ffdca8"),
-    dict(name="night", stars=3, clouds=(1, 7), colours="000000 46548a 121a42 f6f2dc 0a1030 1a2454 3c4c82 1e2a50 101828 161f42 0a0f24"
-                                        " 34344a 585a70 7c8096 a6acc2 dce0ec"),
-    dict(name="dawn", stars=0, clouds=(1, 5), colours="000000 fff4ec acb0bc fff0a0 6ca4c8 eebcae f4d6c8 b8c8a4 7ea482 b088ac 846c9c"
-                                       " 3a3a4e 64687c 9298a4 c4c2c4 fffaf0"),
+    dict(name="day", stars=0, clouds=(1, 6), hills=(2, 10), sun=3, colours="000000 ffffff 7098d0 ffe468 4a80d4 8cb6ec cfe2f0 a6cf98"
+         " 5fa64c f03c30 5f769c 35323f 5f5d6c 8c8c9a b5bac6 efe8da"),
+    dict(name="sunset", stars=0, clouds=(6, 4), hills=(4, 10), sun=3, colours="000000 ffffff a8566e ffe468 84487c cc6660 f4b078 a4644e"
+         " 54382e f03c30 643862 2c1a26 66303e 96524a cc8058 ffdca8"),
+    dict(name="night", stars=1, clouds=(6, 7), hills=(10, 4), sun=1, colours="000000 ffffff 121a42 ffe468 0a1030 1a2454 3c4c82 1e2a50"
+         " 101828 f03c30 161f42 34344a 585a70 7c8096 a6acc2 dce0ec"),
+    dict(name="dawn", stars=0, clouds=(1, 5), hills=(2, 10), sun=3, colours="000000 ffffff b49cb8 ffe468 6ca4c8 eebcae f4d6c8 b8c8a4"
+         " 7ea482 f03c30 846c9c 3a3a4e 64687c 9298a4 c4c2c4 fffaf0"),
 ]
 for _m in OWN:
-    _m.update(rgb=[tuple(bytes.fromhex(c)) for c in _m["colours"].split()], middle=2, sun=3, sky=4, low=5, veil=6, mist=6,
-              haze=7, ground=8, hills=(9, 10), use=[11, 12, 13, 14, 15])
+    _m.update(rgb=[tuple(bytes.fromhex(c)) for c in _m["colours"].split()], middle=2, sky=4, low=5, veil=6, mist=6,
+              haze=7, ground=8, use=[11, 12, 13, 14, 15])
 
 # The same moods in the normal palette, for an Ultimate without its command interface, in palette numbers: sky, ground, hills (lit, dark), clouds (top, bottom), sun or moon, stars
 # (0: none); mist, where it gets thin on the
@@ -81,7 +86,9 @@ MOODS = [
 ]
 CLOSE = 50000                             # the largest colour distance of two colours dotted on a pillar
 FINE = (FOGS - 1) * SHADES + 1            # steps of the fog: one shade after the other changes
-HILL, CLOUD, SUN, STAR = (4 * (1 + FOGS * SHADES + i) for i in (0, 2, 4, 5))
+HILL, CLOUD, SUN, STAR = (4 * (1 + FOGS * SHADES) + i for i in (0, 2, 4, 5))
+DIRECT = 112                              # from here on: the 16 colours of the palette, for shots and enemies
+PLAIN = [0, 1, 14, 7, 14, 6, 3, 13, 5, 2, 9, 11, 11, 12, 15, 1]     # ... in the normal palette
 FOG_MAX = .85                             # how much of the mist's colour the farthest pillar takes
 
 # the lines of the sky that have a pattern of their own
@@ -123,7 +130,7 @@ def make_sky():
                 if on and start is None:
                     start = q
                 if not on and start is not None:
-                    rows[r].append((start % RING, q - start, CLOUD + (4 if r > low - 3 else 0), 1))
+                    rows[r].append((start % RING, q - start, CLOUD + (1 if r > low - 3 else 0), 1))
                     start = None
         x += RING // 6 + rnd.randint(-20, 20)
     for r in range(BAND):                  # sun and moon: one disc
@@ -220,8 +227,7 @@ def table(k, own=True):
         t += bytes([back] * 4)
         for pair, share in zip(r[:mats], r[mats:]):
             t += bytes((pair >> 4 if share > BAYER[y & 3][x] else pair & 15) for x in range(4))
-        for c in r[2 * mats:2 * mats + 5] + bytes([r[2 * mats + 5] or back]):
-            t += bytes([c] * 4)
+        t += r[2 * mats:2 * mats + 5] + bytes([r[2 * mats + 5] or back, 0, 0]) + bytes(range(16) if own else PLAIN)
     return bytes(t)
 
 
@@ -237,6 +243,14 @@ def material(n, shade):
 
 def project(depth, lat, hf):
     """v.project_dl for up to 4096 units (there 2048): (left, width, hw, depth / 256) or None."""
+    q = middle(depth, lat, hf)
+    if q:
+        c8, hw, d = q
+        return (c8 - hw) >> 3, ((c8 + hw) >> 3) - ((c8 - hw) >> 3), hw, d
+
+
+def middle(depth, lat, hf):
+    """(middle on the screen, 1/8 pixel; half the width of a pillar there, 1/8 pixel; depth / 256) or None."""
     if not 512 <= depth < 256 * FAR:
         return None
     d, n = depth >> 8, 0
@@ -264,7 +278,7 @@ def project(depth, lat, hf):
     c8 = hi * (r >> 8) + ((hi * (r & 255) + lo * (r >> 8) + 128) >> 8)
     hw = (r * 5) >> (9 - n)
     c8 = 644 + (c8 if lat >= 0 else -c8)
-    return (c8 - hw) >> 3, ((c8 + hw) >> 3) - ((c8 - hw) >> 3), hw, d
+    return c8, hw, d
 
 
 def in_sight(state):
@@ -354,9 +368,238 @@ def patterns(dl):
     return rows, kinds
 
 
-def picture(state, tab, drift=0):
-    """The colour of every pixel; tab = table(mood)."""
-    rows = patterns(draw_list(state))[0]
+# ------------------------------------------------------------ objects: shots, enemies, explosions
+VIEWH = 122                               # lines of the view; the panel is below
+POOL = MAXP + 22                          # pages for patterns: those the pillars leave are for lines with objects
+COLS = 31                                 # an image: 32 or 16 rows of 31 colour numbers and a 0; 0 = nothing there
+SHOT, FOESHOT, SAUCER, DRONE, BURST, SMOKE = range(6)
+# half the width of a pillar at the same place (at most 192 eighths of a pixel) * these / 256, + a constant:
+# width, height, how far the middle is below the horizon; then the image's rows
+SIZES = [(16, 1, 32, 2, 64, 16), (16, 1, 32, 2, 8, 16), (84, 0, 64, 0, -20, 32), (40, 1, 50, 1, -10, 16),
+         (64, 0, 0, 0, -20, 32), (64, 0, 0, 0, -20, 32)]
+MAXW, MAXH, MAXBURST = 63, 48, 38
+
+
+def make_images():
+    rnd = random.Random(64)
+    res = []
+
+    def image(f, rows):
+        res.append([[f((x + .5) / COLS * 2 - 1, (y + .5) / rows * 2 - 1) for x in range(COLS)] + [None] for y in range(rows)])
+
+    def shot(x, y):
+        r = math.hypot(x, y)
+        return None if r > 1 else WHITE if r < .55 else YELLOW
+
+    def foeshot(x, y):
+        r = math.hypot(x, y)
+        return None if r > 1 else YELLOW if r < .5 else RED
+
+    def saucer(x, y):                      # a flat hull with lamps, a cabin on it, a keel below
+        if abs(y - .22) < .13 and abs((abs(x) * 5 + .5) % 1 - .5) < .22 and abs(x) < .95 and int(abs(x) * 5 + .5) & 1:
+            return YELLOW
+        hull = x * x + ((y - .2) / .38) ** 2
+        if hull <= 1:
+            if abs(y - .22) < .15:
+                return 11
+            light = .55 * x - .9 * (y - .2) / .38 + .1 * math.sqrt(1 - hull)
+            return 11 + max(0, min(4, int(2.2 + 2.2 * light)))
+        cabin = (x / .5) ** 2 + ((y + .12) / .86) ** 2
+        if cabin <= 1 and y < .2:
+            if math.hypot((x - .16) / .6, y + .6) < .2:
+                return WHITE
+            return 12 + max(0, min(3, int(1.6 + 2.4 * x - 1.2 * (y + .35))))
+        if abs(x) < .32 - .6 * (y - .5) and .5 <= y < .95:
+            return 11 if x < .1 else 12
+        return None
+
+    def drone(x, y):                       # a spiked red ball with an eye
+        r = math.hypot(x, y)
+        if r < .3:
+            return WHITE if math.hypot(x - .1, y + .1) < .14 else 0
+        if r < .68:
+            return RED if x * .6 - y > -.35 else 11
+        if min(abs(x), abs(y)) < .13 and r <= 1 or abs(abs(x) - abs(y)) < .16 and r < .92:
+            return YELLOW
+        return None
+    image(shot, 16)
+    image(foeshot, 16)
+    image(saucer, 32)
+    image(drone, 16)
+    spikes = [rnd.uniform(.55, 1) if i & 1 else rnd.uniform(.3, .5) for i in range(22)]
+
+    def burst(x, y):
+        a = (math.atan2(y, x) / (2 * math.pi) % 1) * len(spikes)
+        i = int(a)
+        edge = spikes[i] + (spikes[(i + 1) % len(spikes)] - spikes[i]) * (a - i)
+        r = math.hypot(x, y) / edge
+        return None if r > 1 else WHITE if r < .5 else YELLOW if r < .8 else RED
+    image(burst, 32)
+    bits = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(.35, .9), rnd.uniform(.06, .17), rnd.choice((YELLOW, RED, WHITE, 12, 13, 14)))
+            for _ in range(34)]
+
+    def smoke(x, y):
+        for a, r, size, colour in bits:
+            if abs(x - r * math.cos(a)) + abs(y - r * math.sin(a)) < size:
+                return colour
+        return None
+    image(smoke, 32)
+    return [[[DIRECT + c if c is not None else 0 for c in row] for row in im] for im in res]
+
+
+def place(state, obj):
+    """Where an object is on the screen: (hw, left, width, top line, height, kind) or None. obj = (kind, age of an
+    explosion, X, Z), X and Z 16 bit."""
+    kind, age, x, z = obj
+    rx, rz = (((a >> 8) - b + 128 & 255) - 128 for a, b in ((x, state[0]), (z, state[3])))
+    if max(abs(rx), abs(rz)) > RADIUS:
+        return None
+    wd, wl = v.player_terms(state[1], state[2], state[4], state[5], state[6])
+    pd, pl = v.pillar_terms(rx, rz, x & 255, z & 255, state[6])
+    q = middle(pd - wd, pl - wl, state[7])
+    if q is None:
+        return None
+    c8, hw, d = q
+    h8 = min(hw, 192)
+    wm, wa, hm, ha, om, _ = SIZES[kind]
+    w, h, off = (h8 * wm >> 8) + wa, min(MAXH, (h8 * hm >> 8) + ha), h8 * abs(om) >> 8
+    if kind >= BURST:
+        w = min(MAXBURST, h8 * (wm + 4 * age) >> 8)
+        h = w + (w >> 2)
+    if d >= FAR - RISE:                    # it comes out of the mist too
+        h, off = h * (FAR - d) + 15 >> 4, off * (FAR - d) >> 4
+    w, h = max(w, 1), max(h, 1)
+    left = (c8 >> 3) - (w >> 1)
+    if left >= WIDTH or left + w <= 0:
+        return None
+    return hw, left, w, HALF - (h >> 1) + (off if om >= 0 else -off), h, kind
+
+
+def put_objects(state, dl, kinds, lines, objects, text=""):
+    """Draw text and objects into the lines, the farthest first, as the C64 does it: where a nearer pillar is in the
+    column nothing is drawn; a plain line needs a page of its own (if there are none left, it stays as it is)."""
+    owner = [None] * WIDTH
+    for e in dl:
+        s = span(e, 1)
+        for x in range(s[0], s[1] + 1) if s else ():
+            owner[x] = e[0]
+    ours = set(range(HALF - MIST - HILLS, HALF - MIST)) | set(SKYLINES)
+    free = POOL - kinds
+
+    def claim(y):
+        nonlocal free
+        if y not in ours:
+            if not free:
+                return False
+            free -= 1
+            ours.add(y)
+            lines[y] = lines[y][:]
+        return True
+    for r in range(14 if text else 0):
+        if claim(TEXTY + r):
+            x0 = text_x(text)
+            for i, ch in enumerate(text):
+                for b in range(4):
+                    if FONT[ch][r >> 1] & 8 >> b:
+                        lines[TEXTY + r][x0 + 5 * i + b] = DIRECT + WHITE
+    placed = sorted(((q[0], i, q) for i, q in enumerate(place(state, o) if o else None for o in objects) if q), key=lambda t: t[:2])
+    for hw, _, (_, left, w, top, h, kind) in placed:
+        x0, x1 = max(0, left), min(WIDTH, left + w)
+        step, ystep = COLS * 256 // w, 32 * 256 // h
+        if len(IMAGES[kind]) == 16:
+            ystep >>= 1
+        cols = [COLS if owner[x] is not None and owner[x] >= hw else ((step >> 1) + step * (x - left)) >> 8 for x in range(x0, x1)]
+        if all(c == COLS for c in cols):
+            continue
+        for y in range(top, min(VIEWH, top + h)):
+            texels = IMAGES[kind][((ystep >> 1) + ystep * (y - top)) >> 8]
+            if claim(y):
+                for x, c in zip(range(x0, x1), cols):
+                    if texels[c]:
+                        lines[y][x] = texels[c]
+
+
+# ------------------------------------------------------------ text and the panel
+TEXTY = 24                                # first line of a message in the view: letters of 4 x 7, lines twice
+
+
+def make_font():
+    """Letters of 4 x 7 (a pixel is twice as wide as high): {character: 7 rows of 4 bits}."""
+    art = """
+    0 .##. #..# #..# #..# #..# #..# .##.|1 ..#. .##. ..#. ..#. ..#. ..#. .###|2 .##. #..# ...# ..#. .#.. #... ####
+    3 ###. ...# ...# .##. ...# ...# ###.|4 #..# #..# #..# #### ...# ...# ...#|5 #### #... ###. ...# ...# #..# .##.
+    6 .##. #... #... ###. #..# #..# .##.|7 #### ...# ...# ..#. .#.. .#.. .#..|8 .##. #..# #..# .##. #..# #..# .##.
+    9 .##. #..# #..# .### ...# ...# .##.|A .##. #..# #..# #### #..# #..# #..#|B ###. #..# #..# ###. #..# #..# ###.
+    C .##. #..# #... #... #... #..# .##.|D ###. #..# #..# #..# #..# #..# ###.|E #### #... #... ###. #... #... ####
+    F #### #... #... ###. #... #... #...|G .##. #..# #... #.## #..# #..# .###|H #..# #..# #..# #### #..# #..# #..#
+    I ###. .#.. .#.. .#.. .#.. .#.. ###.|J ..## ...# ...# ...# ...# #..# .##.|K #..# #.#. ##.. ##.. #.#. #..# #..#
+    L #... #... #... #... #... #... ####|M #..# #### #### #..# #..# #..# #..#|N #..# ##.# ##.# #.## #.## #..# #..#
+    O .##. #..# #..# #..# #..# #..# .##.|P ###. #..# #..# ###. #... #... #...|Q .##. #..# #..# #..# #.## #..# .###
+    R ###. #..# #..# ###. #.#. #..# #..#|S .### #... #... .##. ...# ...# ###.|T ###. .#.. .#.. .#.. .#.. .#.. .#..
+    U #..# #..# #..# #..# #..# #..# .##.|V #..# #..# #..# #..# #..# #.#. .#..|W #..# #..# #..# #..# #### #### #..#
+    X #..# #..# .##. .##. .##. #..# #..#|Y #..# #..# #..# .### ...# ...# .##.|Z #### ...# ..#. ..#. .#.. #... ####"""
+    res = {" ": [0] * 7}
+    for g in art.replace("\n", "|").split("|"):
+        g = g.split()
+        if g:
+            res[g[0]] = [int("".join("1" if c == "#" else "0" for c in r), 2) for r in g[1:]]
+            assert len(res[g[0]]) == 7
+    return res
+
+
+CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ "
+
+
+def text_x(text):
+    return 80 - (5 * len(text) >> 1)
+
+
+RADAR = (80, 10, 19, 9)                   # middle (line of the panel), half width and height
+SCOREX, WAVEX, SHIELDX, FOESX = 31, 31, 136, 136        # where the numbers and pips begin
+ROW1, ROW2 = 3, 12
+
+
+def radar_half(dy):
+    """Pixels of the radar left and right of its middle in row dy."""
+    return int(RADAR[2] * math.sqrt(1 - (dy / (RADAR[3] + .5)) ** 2) + .5)
+
+
+def make_panel():
+    """The lines below the view: score, wave, radar, shields, enemies left."""
+    rows = [[0] * WIDTH for _ in range(LINES - VIEWH)]
+    for x in range(WIDTH):
+        rows[0][x], rows[1][x] = 14, 12
+    cx, cy, hx, hy = RADAR
+    for y in range(2, len(rows)):
+        for x in range(WIDTH):
+            inside = abs(x - cx) <= hx + 2
+            rows[y][x] = 12 if abs(x - cx) == hx + 4 or y == len(rows) - 1 else 0 if not inside else 11
+    for dy in range(-hy, hy + 1):
+        half = radar_half(dy)
+        for dx in range(-half, half + 1):
+            near = (dx / hx) ** 2 + (dy / hy) ** 2
+            ring = abs(dx) == half or abs(dy) == hy
+            rows[cy + dy + 1][cx + dx] = 13 if ring else 12 if .2 < near < .32 else 0
+    rows[cy + 1][cx] = WHITE
+
+    def write(x, y, text, colour):
+        for i, ch in enumerate(text):
+            for r in range(7):
+                for b in range(4):
+                    if FONT[ch][r] & 8 >> b:
+                        rows[y + r][x + 5 * i + b] = colour
+    write(2, ROW1, "SCORE", 14)
+    write(2, ROW2, "WAVE", 14)
+    write(104, ROW1, "SHIELD", 14)
+    write(104, ROW2, "ENEMY", 14)
+    return [[DIRECT + c for c in r] for r in rows]
+
+
+def picture(state, tab, drift=0, objects=(), text="", panel=None):
+    """The colour of every pixel; tab = table(mood); objects: see place; text: a message
+    in the view; panel: the colour numbers of the lines below it."""
+    dl = draw_list(state)
+    rows, kinds = patterns(dl)
     lines = [rows[HALF - y if y < HALF else y - HALF + 1] for y in range(LINES)]
     view = TURN * state[6] + state[7] * TURN // 256
     for h in range(1, HILLS + 1):
@@ -364,7 +607,7 @@ def picture(state, tab, drift=0):
         for x in range(WIDTH):
             v = SKY[0][(view + x) % RING]
             if row[x] < 4 and (v & 127) >= h:
-                row[x] = HILL + (4 if v & 128 else 0)
+                row[x] = HILL + (1 if v & 128 else 0)
         lines[HALF - MIST - h] = row
     for y, things in zip(SKYLINES, SKY[1]):
         row = lines[y][:]
@@ -374,10 +617,15 @@ def picture(state, tab, drift=0):
                 if x < WIDTH and row[x] < 4:
                     row[x] = colour
         lines[y] = row
+    lines = lines[:VIEWH] + [list(r) for r in panel or PANEL]
+    put_objects(state, dl, kinds, lines, objects, text)
     return [[tab[y * 128 + c] for c in lines[y]] for y in range(LINES)]
 
 
 SKY = make_sky()
+FONT = make_font()
+PANEL = make_panel()
+IMAGES = make_images()
 
 
 def png(path, rows, sx=4, sy=2):
@@ -426,6 +674,18 @@ def main(argv):
     assert max(map(extra_of, range(144))) < 16
     with open(os.path.join(HERE, "scene_math.bin"), "wb") as f:
         f.write(maths)
+    put = {}
+    put["scene_img.bin"] = bytes(c for im in (SHOT, FOESHOT, SAUCER, BURST, SMOKE, DRONE) for row in IMAGES[im] for c in row)
+    steps = [COLS * 256 // max(n, 1) for n in range(64)], [32 * 256 // max(n, 1) for n in range(64)]
+    put["scene_obj.bin"] = bytes(n >> k & 255 for t in steps for k in (0, 8) for n in t)
+    put["scene_rows.bin"] = bytes(4 * kind(y) + (y & 3) for y in range(LINES))
+    put["scene_font.bin"] = bytes(FONT[c][r] for r in range(7) for c in CHARS)
+    put["scene_panel.bin"] = b"".join(bytes(r).ljust(256, b"\0") for r in PANEL)
+    put["scene_rim.bin"] = bytes(radar_half(dy) - 1 for dy in range(RADAR[3]))
+    put["scene_atan.bin"] = bytes(int(math.atan(t / 64) * 128 / math.pi + .5) for t in range(65))
+    for name, data in put.items():
+        with open(os.path.join(HERE, name), "wb") as f:
+            f.write(data)
     print("sky things", 3 * len(SKYLINES) + len(things), "widest", max(t[1] for r in SKY[1] for t in r), "maths", len(maths))
     if argv[:1] == ["--preview"]:
         for k, m in enumerate(OWN):

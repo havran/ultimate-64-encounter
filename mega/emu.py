@@ -61,7 +61,7 @@ def mem(addr, length):
 
 def labels():
     text = open(os.path.join(os.path.dirname(HERE), "build", "scene.lbl")).read()
-    return {m[0]: int(m[1], 16) for m in re.findall(r"^(\w+)\s*=\s*\$(\w+)", text, re.M)}
+    return {k: int(h, 16) if h else int(d) for k, h, d in re.findall(r"^(\w+)\s*=\s*(?:\$(\w+)|(\d+)$)", text, re.M)}
 
 
 def counters():
@@ -72,6 +72,17 @@ def counters():
     return dict(state=tuple(z[i] for i in (0xe2, 0xe1, 0xe0, 0xe5, 0xe4, 0xe3, at["heading"], 0xe6)), mood=z[at["mood"]], own=z[at["haspal"]],
                 ntsc=z[at["ntsc"]], frames=word("frames"), ready=(z[at["work"] + 1], z[at["work"]]), late=z[at["late"]],
                 stopped=z[at["stopped"]], drift=word("drift"), pillars=z[at["found"]], patterns=z[at["page"]] + 1)
+
+
+def objects():
+    """(objects as place() of gen_scene.py wants them, the message, the panel's lines) from the C64's memory."""
+    at, n = labels(), 9
+    o = mem(at["OKIND"], 8 * n)
+    things = [(o[i] - 1, o[n + i], o[3 * n + i] + 256 * o[4 * n + i], o[6 * n + i] + 256 * o[7 * n + i]) if o[i] else None for i in range(n)]
+    length = mem(at["textlen"], 1)[0]
+    text = "".join(g.CHARS[c] for c in mem(at["TEXTBUF"], length)) if length else ""
+    raw = mem(at["PANEL"], 256 * (g.LINES - g.VIEWH))
+    return things, text, [raw[256 * r:256 * r + g.WIDTH] for r in range(g.LINES - g.VIEWH)]
 
 
 def lists(count):
@@ -147,12 +158,12 @@ def nearest(rgb, palette, cache={}):
     return cache[rgb, palette]
 
 
-def compare(path, state, mood, own, ntsc=0, drift=0):
+def compare(path, state, mood, own, ntsc=0, drift=0, objects=((), "", None)):
     """Sample the middle of every pixel (the emulator scales the picture: 10/3 x 3.6, NTSC x 4) and count the
     wrong ones. The place is searched a few screen dots around the expected one."""
     shot = unpng(path)
     palette = tuple(g.rgb_of((g.OWN if own else g.MOODS)[mood]))
-    want = [[palette[c] for c in r] for r in g.picture(state, g.table(mood, own), drift)]
+    want = [[palette[c] for c in r] for r in g.picture(state, g.table(mood, own), drift, *objects)]
     sx, sy, top = 20 / 3, (4 if ntsc else 3.6), (188 if ntsc else 238)
 
     def wrong(ox, oy, step):
@@ -185,7 +196,7 @@ def main(argv):
         control("wait 200", "png " + os.path.abspath(argv[1]).replace("\\", "/"))
         c = counters()
         print(c)
-        compare(argv[1], c["state"], c["mood"], c["own"], c["ntsc"], c["drift"])
+        compare(argv[1], c["state"], c["mood"], c["own"], c["ntsc"], c["drift"], objects())
     elif argv[0] == "lists":
         lists(int(argv[1]))
 
