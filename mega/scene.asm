@@ -398,7 +398,9 @@ ct_x    rts
 +       jmp play
 
 ; A = 0: the key of column 4 in row A (bits) of the keyboard is pressed
-key     sta $dc00
+key     ldx #$ff                ; all rows driven now; for the joystick only the upper ones
+        stx $dc02
+        sta $dc00
         ldx #40                 ; (time for the keyboard's lines)
 -       dex
         bne -
@@ -406,6 +408,8 @@ key     sta $dc00
         and #$10
         ldx #$ff
         stx $dc00
+        ldx #$e0
+        stx $dc02
         ldx #40
 -       dex
         bne -
