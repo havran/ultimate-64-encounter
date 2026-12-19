@@ -124,17 +124,17 @@ up_save:
     sta OLD_PX_F,x
     dex
     bpl up_save
-    ldx heading
-    lda sin_table,x
+    jsr up_isin         ; M2.4g: the direction follows heading + fraction (view and walk agree)
     sta MUL_A
     lda up_speed
     sta MUL_B
     jsr mul_s8
     ldx #0
     jsr add_move        ; X += sin * speed
-    ldx heading
-    lda cos_table,x
+    jsr up_icos
     sta MUL_A
+    lda up_speed
+    sta MUL_B
     jsr mul_s8
     ldx #3
     jsr add_move        ; Z += cos * speed
@@ -142,7 +142,41 @@ up_save:
 up_done:
     rts
 
+; M2.4g: sine / cosine of heading + HEAD_F / 256, interpolated linearly between the table entries
+; of the heading and the next one: A = s[h] + floor((s[h+1] - s[h]) * HEAD_F / 256) (the next
+; entry wraps at 255 -> 0). Without it the walk would go along the integer heading while the view
+; looks up to 1.4 degrees further (a pillar straight ahead would drift sideways). Clobbers X, Y,
+; MUL_A, MUL_B, MUL_LO, MUL_HI.
+up_isin:
+    ldx heading
+    ldy heading
+    iny
+    lda sin_table,x
+    sta up_s0
+    lda sin_table,y
+    jmp up_ip
+up_icos:
+    ldx heading
+    ldy heading
+    iny
+    lda cos_table,x
+    sta up_s0
+    lda cos_table,y
+up_ip:
+    sec
+    sbc up_s0
+    sta MUL_B           ; next - this, signed (-3..3)
+    lda HEAD_F
+    sta MUL_A
+    jsr mul_us          ; MUL_HI = floor(diff * HEAD_F / 256)
+    lda up_s0
+    clc
+    adc MUL_HI
+    rts
+
 up_speed:
+    .byte 0
+up_s0:
     .byte 0
 
 ; Adds the signed 16 bit product MUL_HI:MUL_LO (1/256 units) to the 24 bit

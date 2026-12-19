@@ -128,7 +128,7 @@ All measured in X64 IDE unless marked.
 
 ## M2 details (next)
 
-Done so far: 1, 2, 3, 3b-3e and the pillar spacing (checkerboard cells); next 3f.
+Done so far: 1, 2, 3, 3b-3h, 5 and the pillar spacing (checkerboard cells); next 4.
 
 1. Partial characters for pillar edges (left/right) and ends (top/bottom), generated tables;
    Python reference for the screen it should produce.
@@ -140,12 +140,23 @@ Done so far: 1, 2, 3, 3b-3e and the pillar spacing (checkerboard cells); next 3f
    takes the whole cell, so the farther edge snaps by up to 3 px); a few spare codes per
    buffer, written to both charsets, fallback to the old rule when they run out; 3e. memory
    layout: VIC data moved to bank 3, code room up to `$3fff` (docs/MEMORY.md); 3f. win back
-   the cost of the combined characters (PAL zig-zag 2-frame passes 0% -> ~5%).
+   the cost of the combined characters (PAL zig-zag 2-frame passes 0% -> ~5%); 3g. smooth
+   turning (the view uses the heading fraction); 3h. cheaper walking + turning: still falls to
+   PASS/S 33-36 in heavy scenes at 1 MHz (measured, X64 IDE), hence item 5.
 4. Revisit the near limit (80 units) and the player radius (56) once pillars can be drawn
    taller than 9 rows each side.
 5. Frame rate option (decided 2026-12-19): stock C64 runs a fixed 25 fps (PAL) / 30 fps
    (NTSC) pace; 50 / 60 fps is for the C64 Ultimate with turbo. Optimise at 1 MHz first,
    without visual compromises, before relying on the lower rate.
+   Built 2026-12-19 (src/pace.asm): turbo is detected by measuring the CPU speed and set to
+   6 MHz; F1 toggles the pace, F3 1 / 6 MHz (test keys, to move when the menu exists). On the
+   real Ultimate 64-II (PAL): turbo found, 6 MHz, 50 FPS, PASS/S 50 (one reading over REST);
+   25 fps judged good by the user.
+   The joystick is sampled on every 50 Hz tick in both modes (short taps count the same). Open: the "60 FPS" label on NTSC (50 new pictures a second).
+   Possible extra, not planned: a C128 in C64 mode can run at 2 MHz (`$d030` bit 0), but
+   the VIC picture is garbage meanwhile, so only in the top and bottom border. Estimate:
+   +36 % cycles a frame on PAL, +24 % on NTSC. Needs two more raster interrupts and a test
+   on a C128 or in VICE x128.
 6. Upload script and a first run on the real Ultimate; read the frame meter there.
    First run done 2026-12-19 (commit b68e9fa, X64 IDE Run on C64U, PAL, turbo off): runs
    fine, PASS/S 50, no glitch at the horizon charset switch (observed by the user on the

@@ -1,6 +1,36 @@
 ; View transform and projection (M1.3, sped up in M1.3b, precise in M2.4b, cheaper in M2.4c):
 ; world pillars -> draw list.
 ;
+; M2.4g smooth turning: the view also uses HEAD_F ($e6, the heading fraction, 1/256 step).
+; After the usual depth D and lateral L of a surviving pillar (integer heading), the small
+; extra rotation d = HEAD_F/256 * 2*pi/256 (<= 0.0245 rad) is applied inside bv_project,
+; after the normalisation (n, dn, ln) and before the reciprocal lookup:
+;   G  = (((HEAD_F*201) >> 8) + 2) >> 2   (0..50; d = G/2048 rad; G = 0: skipped, V_G)
+;   m  = dn >> 7 (64..127);  TL = RQ[m+G] - RQ[m-G]   (~ dn*d)
+;   lh = ln >> 8 (signed byte); TD = RD[lh+G] - RD[lh-G] (~ ln*d)
+;   dn += TD, ln -= TL (both from the unrotated dn, ln), one renormalisation step
+;   (dn >= 16384: shift right, n-1; dn < 8192: shift left, n+1).
+; RQ[n] = n^2/4 >> 4 (n 0..255), RD[x] = x^2/4 >> 3 (x signed byte), built by rot_init at
+; $f800-$fbff. Culls, colour and the depth key use the unrotated depth (the cull arc was
+; proved by brute force to lose no visible pillar for any HEAD_F, tools/gen_cullarc.py).
+; The heading tables of tb_init are built from a 16-bit sine (src/sin16tab.inc), so the
+; rotation has no 8-bit sine rounding steps. update_player walks along the heading
+; interpolated with HEAD_F (src/world.asm), so walking and viewing agree. The "view
+; unchanged" test of build_view includes HEAD_F (bv_lhf).
+;
+; M2.4h base heading (hysteresis): the cached pillar terms, the heading table pointers, the
+; player-term sin/cos and the arc cull belong to a BASE heading b = bv_head ($d0), not to the
+; current heading. The view is the base turned by the SIGNED offset s = (heading - b) * 256 +
+; HEAD_F in [-256, 255], i.e. G is signed (-50..50): G = sign(s) * (((|s| * 201) >> 8) + 2) >> 2.
+; The terms stay valid while heading + HEAD_F / 256 lies in [b - 1, b + 1) (o = heading - b is 0
+; or -1); otherwise b moves 2 steps in the turning direction (o = 1, 2 -> b + 2; o = -2, -3 ->
+; b - 2), a far jump takes the heading itself. So the terms are rebuilt about every 2nd heading
+; step. The arc table (src/cullarc.inc, WIDEN 3 in tools/gen_cullarc.py) covers the window.
+; Oracle: tools/view_ref.py build_view(..., base=b). Checked in Python over 153 701 passes of
+; curved walks: the survivor list equals the oracle list of the same base in every pass; the
+; on-screen pillars equal those of the exact heading except 1 px roundings at the screen edge
+; (181 passes, 0.12 %, docs/PERFORMANCE.md).
+;
 ; Three caches keep build_view cheap:
 ;  * Pillar list (PL_*): the pillars of the (2R+1) x (2R+1) cells around the player's
 ;    cell, found with pillar_at. It only changes when the player's cell (PX_H, PZ_H)
@@ -187,6 +217,18 @@ V_NZ = $9f
 V_RSL = $a0             ; (u*a + v*b + 16) >> 7, low / high
 V_RSH = $a1
 
+; M2.4g heading fraction: zero page $c0-$c3, tables in free RAM $f800-$fbff (VIC bank 3 does not
+; use them; the CPU reads RAM there with $01 = $35)
+V_G = $c0               ; turn angle of the heading fraction: G / 2048 rad, G = 0..50 (bv_gcalc)
+bv_head = $d0           ; M2.4h: base heading of the cached terms (zero page: readable at $d0; set to $ff at start)
+V_M = $c1               ; depth >> 7 of the pillar being projected (64..127)
+V_TLL = $c2             ; TL = depth * d, low / high
+V_TLH = $c3
+RQ_LO = $f800           ; RQ[n] = floor(n * n / 4) >> 4, n = 0..255 (low bytes; rot_init)
+RQ_HI = $f900
+RD_LO = $fa00           ; RD[x] = floor(x * x / 4) >> 3, x = -128..127, index = the byte
+RD_HI = $fb00
+
 ; M2.4 scan scratch (zero page $58-$62) and the ring cache (free RAM above the code)
 S_PXP = $58             ; 2 bytes, pointer to a RING_PX row
 S_PZP = $5a             ; 2 bytes, pointer to a RING_PZ row
@@ -233,7 +275,10 @@ build_view:
     cmp bv_cz
     bne bv_go
     lda heading
-    cmp bv_head
+    cmp bv_lhd              ; M2.4h: the last heading (bv_head is the base heading of the terms)
+    bne bv_go
+    lda HEAD_F              ; M2.4g: the fraction turns the view too
+    cmp bv_lhf
     bne bv_go
     lda #0
     sta bv_ran
@@ -241,6 +286,10 @@ build_view:
 bv_go:
     lda #1
     sta bv_ran
+    lda HEAD_F
+    sta bv_lhf
+    lda heading
+    sta bv_lhd
     lda PX_L
     sta bv_lpxl
     lda PZ_L
@@ -264,10 +313,33 @@ bv_cross:
     sta bv_lpxl
     rts
 bv_scan_ok:
-    lda heading
-    cmp bv_head
+    lda heading             ; M2.4h: the terms stay valid while heading + HEAD_F / 256 is in
+    sec                     ; [bv_head - 1, bv_head + 1): o = heading - bv_head is 0 or -1.
+    sbc bv_head             ; Else the base moves 2 steps in the turning direction (o = 1, 2 or
+    beq bv_tab_ok           ; -2, -3: o becomes -1 / 0), a far jump takes the heading itself.
+    cmp #$ff
     beq bv_tab_ok
-    sta bv_head
+    ldx bv_head
+    cmp #1
+    beq bv_rbp
+    cmp #2
+    beq bv_rbp
+    cmp #$fe
+    beq bv_rbm
+    cmp #$fd
+    beq bv_rbm
+    ldx heading
+    jmp bv_rbs
+bv_rbp:
+    inx
+    inx
+    jmp bv_rbs
+bv_rbm:
+    dex
+    dex
+bv_rbs:
+    stx bv_head
+    txa
     tax
     lda sin_table,x
     sta V_SIN
@@ -288,6 +360,7 @@ bv_scan_ok:
     lda #0
     sta bv_tv
 bv_tab_ok:
+    jsr bv_gcalc            ; M2.4g: turn angle of the heading fraction
     jsr bv_player
     lda bv_tv
     bne bv_have
@@ -702,10 +775,12 @@ tb_ptr:
     sta PT_RHI+1,x
     rts
 
-; Heading tables for all 256 headings (about 500k cycles once at start, estimate). Per angle a
-; with s = sin_table[a]: AS[k] = 2*k*s (k = 0..15) at index k, LS[l] = floor(l*s/8) (l = 0..15)
-; at index 16 + l (both: low bytes via PT_ASLO, high bytes via PT_ASHI), RS[j] = 32*(j-4)*s
-; (j = 0..8, PT_RLO / PT_RHI). Clobbers A, X, Y, V_T, V_J, V_TKX, V_STL, V_STH, V_ACC*.
+; Heading tables for all 256 headings (M2.4g: from the 16 bit sine of src/sin16tab.inc, about
+; 0.7M cycles once at start, estimate). Per angle a with q = sin16[a] = 127 * 256 * sin(a):
+; AS[k] = floor(2*k*q / 256) (k = 0..15) at index k, LS[l] = floor(l * (q >> 3) / 256) (l = 0..15)
+; at index 16 + l (both: low bytes via PT_ASLO, high bytes via PT_ASHI), RS[j] = floor(32*(j-4)*q / 256)
+; (j = 0..8, PT_RLO / PT_RHI). Each entry is bits 8..23 of a 24 bit sum of a step (2q, q >> 3, 32q;
+; byte 2 of the step in V_TKX). Clobbers A, X, Y, V_T, V_J, V_QL, V_QH, V_TKX, V_STL, V_STH, V_ACC*.
 tb_init:
     lda #0
     sta V_J
@@ -714,45 +789,109 @@ ti_ang:
     ldx #0
     jsr tb_ptr
     ldx V_J
-    lda sin_table,x
+    lda sin16_lo,x
+    sta V_QL
+    lda sin16_hi,x
+    sta V_QH
+    lda V_QL                ; AS: step 2 q
+    asl
     sta V_STL
+    lda V_QH
+    rol
+    sta V_STH
+    lda V_QH
     jsr bv_sext
-    sta V_STH               ; s as a 16 bit value
-    asl V_STL
-    rol V_STH               ; 2 s
-    lda #0
-    sta V_ACCL
-    sta V_ACCH
-    ldy #0
-ti_as:
-    lda V_ACCL
-    sta (PT_ASLO),y
-    clc
-    adc V_STL
-    sta V_ACCL
-    lda V_ACCH
-    sta (PT_ASHI),y
-    adc V_STH
-    sta V_ACCH
-    iny
-    cpy #16
-    bne ti_as
-    ldx #4
-ti_sh:
-    asl V_STL
-    rol V_STH
-    dex
-    bne ti_sh               ; 32 s (|32 s| <= 4064)
+    sta V_TKX
     lda #0
     sta V_ACCL
     sta V_ACCH
     sta V_ACCT
+    ldy #0
+    ldx #16
+    jsr ti_run
+    lda V_QL                ; LS: step q >> 3 (arithmetic)
+    sta V_STL
+    lda V_QH
+    sta V_STH
+    ldx #3
+ti_q3:
+    lda V_STH
+    cmp #$80
+    ror
+    sta V_STH
+    ror V_STL
+    dex
+    bne ti_q3
     lda V_STH
     jsr bv_sext
     sta V_TKX
+    lda #0
+    sta V_ACCL
+    sta V_ACCH
+    sta V_ACCT
     ldy #16
-ti_ls:
-    lda V_ACCH              ; 24 bit sum of 32 s, entry = bits 8..23
+    ldx #16
+    jsr ti_run
+    lda V_QL                ; RS: step 32 q (|32 q| < 2^20)
+    sta V_STL
+    lda V_QH
+    sta V_STH
+    jsr bv_sext
+    sta V_TKX
+    ldx #5
+ti_sh:
+    asl V_STL
+    rol V_STH
+    rol V_TKX
+    dex
+    bne ti_sh
+    lda #0                  ; start value -4 * 32 q
+    sta V_ACCL
+    sta V_ACCH
+    sta V_ACCT
+    ldx #4
+ti_r0:
+    lda V_ACCL
+    sec
+    sbc V_STL
+    sta V_ACCL
+    lda V_ACCH
+    sbc V_STH
+    sta V_ACCH
+    lda V_ACCT
+    sbc V_TKX
+    sta V_ACCT
+    dex
+    bne ti_r0
+    ldy #0
+ti_r:
+    lda V_ACCH
+    sta (PT_RLO),y
+    lda V_ACCT
+    sta (PT_RHI),y
+    lda V_ACCL
+    clc
+    adc V_STL
+    sta V_ACCL
+    lda V_ACCH
+    adc V_STH
+    sta V_ACCH
+    lda V_ACCT
+    adc V_TKX
+    sta V_ACCT
+    iny
+    cpy #9
+    bne ti_r
+    inc V_J
+    beq ti_end
+    jmp ti_ang
+ti_end:
+    rts
+
+; X entries of the running 24 bit sum (V_ACCT:V_ACCH:V_ACCL, step V_TKX:V_STH:V_STL) into
+; (PT_ASLO),y / (PT_ASHI),y from index Y on: entry = bits 8..23 (V_ACCH, V_ACCT).
+ti_run:
+    lda V_ACCH
     sta (PT_ASLO),y
     lda V_ACCT
     sta (PT_ASHI),y
@@ -767,40 +906,8 @@ ti_ls:
     adc V_TKX
     sta V_ACCT
     iny
-    cpy #32
-    bne ti_ls
-    lda #0                  ; start value -4 * 32 s
-    sta V_ACCL
-    sta V_ACCH
-    ldx #4
-ti_r0:
-    lda V_ACCL
-    sec
-    sbc V_STL
-    sta V_ACCL
-    lda V_ACCH
-    sbc V_STH
-    sta V_ACCH
     dex
-    bne ti_r0
-    ldy #0
-ti_r:
-    lda V_ACCL
-    sta (PT_RLO),y
-    clc
-    adc V_STL
-    sta V_ACCL
-    lda V_ACCH
-    sta (PT_RHI),y
-    adc V_STH
-    sta V_ACCH
-    iny
-    cpy #9
-    bne ti_r
-    inc V_J
-    beq ti_end
-    jmp ti_ang
-ti_end:
+    bne ti_run
     rts
 
 ; MUL_A unsigned x MUL_B signed -> MUL_HI:MUL_LO signed. Clobbers A, Y.
@@ -813,6 +920,105 @@ mul_us:
     sbc MUL_A
     sta MUL_HI
 mus_ok:
+    rts
+
+; M2.4g: turn angle of the heading fraction, once per pass: G = round(HEAD_F * pi / 16) =
+; (((HEAD_F * 201) >> 8) + 2) >> 2 (0..50), the angle is G / 2048 rad (HEAD_F / 256 of a heading
+; step is HEAD_F * 0.0000959 rad). G = 0 (HEAD_F <= 2): bv_project skips the turn.
+bv_gcalc:
+    lda heading             ; M2.4h: signed offset s = (heading - bv_head) * 256 + HEAD_F from the
+    sec                     ; base heading of the terms, o = 0 or -1: G = sign(s) * Gf(|s|)
+    sbc bv_head
+    bne bg_neg
+    lda HEAD_F
+    jsr bg_g
+    sta V_G
+    rts
+bg_neg:
+    lda HEAD_F              ; |s| = 256 - HEAD_F
+    bne bg_n1
+    lda #256-50             ; |s| = 256: G = -50
+    sta V_G
+    rts
+bg_n1:
+    eor #$ff
+    clc
+    adc #1
+    jsr bg_g
+    eor #$ff
+    clc
+    adc #1
+    sta V_G
+    rts
+bg_g:
+    sta MUL_A               ; Gf(a) = (((a * 201) >> 8) + 2) >> 2
+    lda #201
+    sta MUL_B
+    jsr mul_u8
+    lda MUL_HI
+    clc
+    adc #2
+    lsr
+    lsr
+    rts
+
+; M2.4g: the two quarter-square tables of the turn (once at start, from SQ_LO / SQ_HI = floor(n*n/4),
+; so mul_init first): RQ[n] = f(n) >> 4 for n = 0..255 (unsigned, at RQ_LO / RQ_HI), and
+; RD[x] = f(|x|) >> 3 for the signed byte x (index = the byte, 0..127 and 128..255 = -128..-1,
+; at RD_LO / RD_HI). Clobbers A, X, Y, V_QL, V_QH.
+rot_init:
+    ldx #0
+rq_l:
+    lda SQ_LO,x
+    sta V_QL
+    lda SQ_HI,x
+    sta V_QH
+    ldy #4
+rq_s:
+    lsr V_QH
+    ror V_QL
+    dey
+    bne rq_s
+    lda V_QL
+    sta RQ_LO,x
+    lda V_QH
+    sta RQ_HI,x
+    inx
+    bne rq_l
+    ldx #0                  ; RD: k = |x| = 0..128, f(k) >> 3 to index k (k < 128) and 256 - k
+rd_l:
+    lda SQ_LO,x
+    sta V_QL
+    lda SQ_HI,x
+    sta V_QH
+    ldy #3
+rd_s:
+    lsr V_QH
+    ror V_QL
+    dey
+    bne rd_s
+    cpx #128
+    bcs rd_neg              ; k = 128: only index 128 (= -128)
+    lda V_QL
+    sta RD_LO,x
+    lda V_QH
+    sta RD_HI,x
+rd_neg:
+    cpx #0
+    beq rd_nx
+    txa
+    eor #$ff
+    clc
+    adc #1                  ; 256 - k
+    tay
+    lda V_QL
+    sta RD_LO,y
+    lda V_QH
+    sta RD_HI,y
+rd_nx:
+    inx
+    cpx #129
+    bne rd_l
     rts
 
 ; Player term of this pass (see header): Wd = V_WDH:V_WDL, Wl = V_WLH:V_WLL.
@@ -962,8 +1168,8 @@ bv_terms:
     rts
 bt_loop:
     ldx V_J
-    ldy PL_CI,x             ; coarse cull: is the heading inside the arc of this cell?
-    lda heading
+    ldy PL_CI,x             ; coarse cull: is the base heading inside the arc of this cell?
+    lda bv_head
     sec
     sbc arc_start,y
     cmp arc_len,y
@@ -1146,6 +1352,79 @@ bpj_nl:
     bne bpj_nl
 bpj_nd:
     stx V_N
+    lda V_G             ; M2.4g: turn the view by the heading fraction (G = 0: nothing to do)
+    bne bpj_rot
+    jmp bpj_rd
+bpj_rot:
+    lda V_DL            ; m = D >> 7 (64..127)
+    asl
+    lda V_DH
+    rol
+    sta V_M
+    clc
+    adc V_G
+    tay                 ; m + G
+    lda V_M
+    sec
+    sbc V_G
+    tax                 ; m - G
+    lda RQ_LO,y         ; TL = D * d = RQ[m + G] - RQ[m - G]
+    sec
+    sbc RQ_LO,x
+    sta V_TLL
+    lda RQ_HI,y
+    sbc RQ_HI,x
+    sta V_TLH
+    lda V_ACCH          ; TD = L * d = RD[lh + G] - RD[lh - G], lh = high byte of L (signed)
+    clc
+    adc V_G
+    tay
+    lda V_ACCH
+    sec
+    sbc V_G
+    tax
+    lda V_DL            ; D = D + TD
+    clc
+    adc RD_LO,y
+    sta V_DL
+    lda V_DH
+    adc RD_HI,y
+    sta V_DH
+    lda V_DL
+    sec
+    sbc RD_LO,x
+    sta V_DL
+    lda V_DH
+    sbc RD_HI,x
+    sta V_DH
+    lda V_ACCL          ; L = L - TL
+    sec
+    sbc V_TLL
+    sta V_ACCL
+    lda V_ACCH
+    sbc V_TLH
+    sta V_ACCH
+    lda V_DH            ; D back into 8192..16383: one shift either way
+    cmp #64
+    bcs bpj_rr
+    cmp #32
+    bcs bpj_rd
+    asl V_DL            ; below 8192: one shift left, n + 1
+    rol V_DH
+    asl V_ACCL
+    rol V_ACCH
+    inc V_N
+    jmp bpj_rd
+bpj_rr:
+    lsr V_DH            ; 16384 and more: one shift right, n - 1
+    ror V_DL
+    lda V_ACCH
+    cmp #$80
+    ror
+    sta V_ACCH
+    ror V_ACCL
+    dec V_N
+bpj_rd:
     lda V_DL            ; index = (D high byte and 31) * 8 + D low byte >> 5
     lsr
     lsr
@@ -1396,8 +1675,6 @@ bi_ret:
 ; Cache state. bv_head starts at 255 (heading starts at 0) so the first pass
 ; points the tables; bv_cx/bv_cz start at 0 (start cell is 128) so the first
 ; pass scans. bv_tv = 1: the survivors (SV_*) are valid for this heading and cell.
-bv_head:
-    .byte $ff
 bv_cx:
     .byte 0
 bv_cz:
@@ -1410,6 +1687,10 @@ bv_lpxf:
     .byte 0
 bv_lpzf:
     .byte 0
+bv_lhf:
+    .byte 0                 ; HEAD_F of the last build (M2.4g)
+bv_lhd:
+    .byte $ff               ; heading of the last build (M2.4h; bv_head is the base heading)
 bv_ran:
     .byte 0
 bv_tv:

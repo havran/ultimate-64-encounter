@@ -23,8 +23,10 @@
 ;   $0400-$07ff       free (was the HUD screen)
 ;   $2000-$3fff       free (code room; was the view charsets and screens)
 ;   $4000-$41ff       M2.4 ring cache of the pillar cells (RING_PX $4000, RING_PZ
-;                     $4100, src/project.asm); $4200-$427f per-buffer saved draw
-;                     lists (SV_*, src/view.asm)
+;                     $4100, src/project.asm); $4200-$42ff saved draw lists, M2.4h:
+;                     two slots per buffer (SV_*, src/view.asm); M2.4h round 2:
+;                     $4300-$430f MT_LIST (pillars whose top row is mirrored by
+;                     mirror_top), $4310-$431f MR_LIST (pillars mirrored as a rectangle)
 ;   $4400-$45ff       M2.4b reciprocal table of the projection (RCP_LO $4400, RCP_HI
 ;                     $4500), generated at start by rcp_init (src/project.asm)
 ;   $4600-$4fff       M2.4b half-width tables hw[n][i] = 5 R >> (9 - n), n = -1..3,
@@ -41,7 +43,8 @@
 ;                     $ba80-$bac7 frame-meter histogram (HIST_*, FS_*, src/hud.asm)
 ;                     $bb00-$bcbf pillar list (PL_*), $bd00-$bdff survivor list (SV_D*, SV_L*)
 ;                     $be00-$becf pair cache and build buffer of the combined characters
-;                     $bed0-$bfff free (304 bytes)
+;                     $bed0-$beff free (48 bytes)
+;                     M2.4f: $bf00-$bfff OA, the pixel union of each view character (OA)
 ;   $c000-$c3e7       view screen A (VIEW_A), $c400-$c7e7 view screen B (VIEW_B); rows
 ;                     2-19 are the view, the other rows are unused. Sprite pointers of
 ;                     the future M3 sprites would sit at $c3f8 / $c7f8
@@ -61,15 +64,29 @@
 ;                     characters built by draw_pillars (and their flipped copies in
 ;                     CHARSET_F at $e788-$e7f7)
 ;   $f000-$f7ff       HUD charset (CHARSET): ROM charset copy made at start
-;   $f800-$fff9       free (2042 bytes); $fffa-$ffff our vectors (NMI, reset, IRQ)
+;   $f800-$fbff       M2.4g rotation tables made by rot_init (src/project.asm): RQ_LO $f800,
+;                     RQ_HI $f900 (n^2/4 >> 4), RD_LO $fa00, RD_HI $fb00 (x^2/4 >> 3, x signed)
+;   $fc00-$fff9       free (1018 bytes); $fffa-$ffff our vectors (NMI, reset, IRQ)
+;   M2.4g: src/sin16tab.inc  16-bit sine q = round(127*256*sin) (640 bytes, in the data tail,
+;                     read by tb_init only; not copied)
 ;   M2.4c: src/cullarc.inc  arc table of the coarse cull (162 bytes, after the code)
 ;   zero page $02-$27 (view), $47-$57 (draw_pillars, charset generator),
-;                     $58-$6b (M2.4 scan scratch and redraw box),
+;                     $58-$6b (M2.4 scan scratch and redraw box; M2.4h: $58-$5f are also
+;                     the clear_old / mirror_new pointers, the scan is done by then;
+;                     round 2: $5e RD_T, $69 MT_N, $6a P_STOP, $6b MR_N of the redraw),
 ;                     $6c-$84 (M2.4b projection scratch),
 ;                     $85-$a2 (M2.4c heading table pointers, player term, row base),
 ;                     $a3-$b6 (M2.4d combined characters, src/view.asm),
+;                     $b7, $b8, $bb, $bc, $be, $d8, $d9 (M2.4f overlap test, edge flags,
+;                     bottom-row pointer, charset generator index; src/view.asm),
+;                     $c0-$c3 (M2.4g rotation: G, m, TL; src/project.asm),
+;                     $d0 (M2.4h bv_head, the base heading of the cached terms),
 ;                     $e0-$e6, $eb-$ef (world), $f0-$f4 (math),
 ;                     $f7-$fe (text/screen pointers)
+; M2.4i frame rate option (src/pace.asm, irq_top / turbo handlers in src/irq.asm): no new
+; addresses besides the code and about 30 bytes of variables; no zero page. Pace 2 = half rate
+; (25 / 30 fps, stock default), pace 1 = full rate (50 / 60 fps, default when turbo_check
+; measures a speed-up of the C64 Ultimate turbo); F1 toggles the pace, F3 1 MHz / turbo ($d031).
 ; $01 = $35: BASIC and KERNAL banked out, our own IRQ/NMI vectors at $fffa-$ffff.
 ; VIC bank 3 ($dd00 bits 0-1 = %00): the VIC sees RAM at $c000-$ffff (no character ROM there).
 
@@ -127,6 +144,13 @@ start:
     txs
     lda #$35
     sta $01
+    lda #TURBO_D031         ; M2.4i: ask for the turbo first, so the start-up work already runs fast
+    sta $d031               ; (no effect on a stock C64; measured by turbo_check below)
+    lda #$ff
+    sta $dc02               ; CIA 1 port A: outputs (joystick 2 lines, keyboard columns)
+    sta $dc00
+    lda #0
+    sta $dc03               ; port B: inputs (keyboard rows)
     jsr copy_tables         ; the data tables at the end of the PRG -> $5000 (first: the tail may load over $4000+)
     lda #$7f
     sta $dc0d
@@ -143,6 +167,8 @@ start:
     sta ntsc_frame
     sta flip_req
     sta DL_COUNT            ; build_view's first pass only scans (src/project.asm)
+    lda #$ff
+    sta bv_head             ; M2.4h: no base heading yet (src/project.asm)
     lda #4
     sta back_off            ; drawing goes to VIEW_B first, VIEW_A is shown
     lda #D018_A
@@ -166,8 +192,10 @@ start:
     jsr mul_init
     jsr rcp_init            ; M2.4b reciprocal table at $4400 (src/project.asm)
     jsr tb_init             ; M2.4c heading tables $5400-$b3ff (src/project.asm)
+    jsr rot_init            ; M2.4g quarter-square tables of the turn $f800-$fbff (src/project.asm)
     jsr world_init
     jsr pm_init
+    jsr turbo_check         ; M2.4i: measure the CPU speed, choose the default pace (src/pace.asm)
     lda #SELFTEST
     beq no_selftest
     jsr run_selftest
@@ -177,6 +205,7 @@ no_selftest:
     jsr fill_view_color
     jsr draw_texts
     jsr draw_video_label
+    jsr pace_label          ; M2.4i: "NN FPS NN MHZ" digits
     lda #9                  ; the start clears and mirrors the whole top half
     sta RD_ROWS
     lda #39
@@ -211,6 +240,9 @@ no_selftest:
 ; flip_req = 0 before it clears the screen that was shown until then. The IRQ
 ; keeps counting ticks_in meanwhile, so the catch-up still sees every tick.
 main_loop:
+    lda pass_go             ; M2.4i: half rate: a pass starts only after a flip (pass_go, irq_top);
+    ora pace_full           ; full rate ($ff): no gating, as before
+    beq main_loop
     lda ticks_in
     sta ml_in
     sec
@@ -223,22 +255,25 @@ ml_cap:
     sta ml_n
     lda ml_in
     sta ticks_out
+    lda #0
+    sta pass_go             ; the next pass (half rate) waits for the next flip
     jsr read_input
     jsr pass_meter          ; HUD frame meter and histogram (src/hud.asm)
 ml_tick:
+    jsr joy_tick            ; "joy" = the sample of this tick (src/input.asm)
     jsr update_player
     dec ml_n
     bne ml_tick
     jsr build_view          ; returns at once when nothing moved (bv_ran = 0)
-    jsr redraw_prepare      ; same list as the hidden screen holds? else its box
+    jsr redraw_prepare      ; same list as the hidden screen holds? else the old list is kept
+    lda bv_ran              ; M2.4h: the HUD digits go in before the flip wait (HUD screen, not
+    beq ml_nohud            ; the hidden view screen: no need to wait, and it is free time then)
+    jsr update_hud
+ml_nohud:
 ml_flipwait:
     lda flip_req
     bne ml_flipwait
-    jsr redraw_run          ; clear, draw, mirror (skipped when nothing differs)
-    lda bv_ran
-    beq ml_nohud
-    jsr update_hud
-ml_nohud:
+    jsr redraw_run          ; clear old, draw, mirror (skipped when nothing differs)
     lda view_d018           ; stable: only the IRQ writes it, and flip_req = 0
     eor #$10                ; D018_A <-> D018_B
     sta pend_d018
@@ -354,6 +389,7 @@ fc_n2:
     .include "src/project.asm"
     .include "src/view.asm"
     .include "src/hud.asm"
+    .include "src/pace.asm"         ; M2.4i
     .include "src/math.asm"
     .include "src/tables.inc"
 
@@ -408,3 +444,4 @@ back_off:
     .include "src/sintab.inc"
     .include "src/hashtab.inc"
     .include "src/colltab.inc"
+    .include "src/sin16tab.inc"     ; M2.4g: read once by tb_init at start (stays where it loads)

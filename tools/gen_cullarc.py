@@ -15,6 +15,12 @@ heading of the arc, 255 = all headings): a heading h is inside when (h - start) 
 
 Run: python -I tools/gen_cullarc.py [outfile]  (default: print)
 Check: python -I tools/gen_cullarc.py check   (random states against tools/view_ref.py)
+
+M2.4g: the view is turned by the heading fraction after the culls (the culls and the arc use the
+integer heading h). A pillar visible at the heading h + f (f < 1 step) must survive both culls at
+h: check() draws random heading fractions and counts (1) pillars on screen without the lateral cull
+that the lateral cull of project_dl drops, (2) pillars that are on screen with both culls but whose
+heading is outside their arc. Both must be 0.
 """
 import math
 import os
@@ -27,7 +33,7 @@ D0 = 78.0      # depth must be at least this (units); NEAR_D * 16 = 80
 L0 = 100.0     # |lateral| <= 0.625 * depth + L0 (units)
 SLOPE = 0.625
 STEP = 3       # sample step in units
-WIDEN = 2      # heading steps added on both sides
+WIDEN = 3      # heading steps added on both sides (M2.4h: 3, was 2; the base heading of the cached terms may be 1 step off)
 HSTEP = 256 / (2 * math.pi)
 
 
@@ -106,31 +112,37 @@ def text(st, ln):
     return "\n".join(out) + "\n"
 
 
-def check(n=400000):
+def check(n=400000, seed=7):
     import view_ref as V
     st, ln = table()
-    rnd = random.Random(7)
-    miss = kept = 0
+    rnd = random.Random(seed)
+    lost_lat = lost_arc = kept = 0
     for _ in range(n):
         h = rnd.randrange(256)
-        s, c = V.SIN[h], V.SIN[h + 64]
+        hf = rnd.randrange(-256, 256)    # M2.4h: signed offset of the view from the base heading h
         rx, rz = rnd.randint(-4, 4), rnd.randint(-4, 4)
         ppx, ppz = rnd.randint(64, 191), rnd.randint(64, 191)
         pxl, pzl, pxf, pzf = [rnd.randrange(256) for _ in range(4)]
-        r = V.project(rx, rz, ppx, ppz, pxl, pxf, pzl, pzf, s, c)
-        if r is None:
-            continue
+        args = (rx, rz, ppx, ppz, pxl, pxf, pzl, pzf, h, hf)
+        try:
+            full = V.project(*args, cull=False)
+        except AssertionError:
+            continue                      # wildly off to the side without the cull: not visible
+        if full is None or full[1] < 0 or full[0] > 159:
+            continue                      # not visible even without the lateral cull
         kept += 1
+        if V.project(*args) is None:
+            lost_lat += 1
+            continue
         ci = (rz + 4) * 9 + rx + 4
-        keep = ((h - st[ci]) & 255) <= ln[ci]
-        if not keep:
-            miss += 1
-    return kept, miss
+        if ((h - st[ci]) & 255) > ln[ci]:
+            lost_arc += 1
+    return kept, lost_lat, lost_arc
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "check":
-        print("projected pillars %d, outside their arc: %d" % check())
+        print("visible pillars %d, dropped by the lateral cull %d, outside their arc %d" % check())
         sys.exit(0)
     st, ln = table()
     t = text(st, ln)

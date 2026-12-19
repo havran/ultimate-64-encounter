@@ -41,30 +41,62 @@ irq_init:
     sta $d019
     rts
 
+; M2.4i: the next handlers come from vec_hz / vec_hud (src/pace.asm): the 1 MHz ones below, or
+; the turbo ones at the end of this file. A flip is taken only when `pace` frames (2 half, 1 full)
+; have passed since the last one (fr_since counts the frames, saturating); the flip also sets
+; pass_go, which starts the next pass in half mode. All of this is before the raster wait.
 irq_top:
     pha
     stx irq_x
     lda #LN_IRQ_HORIZON
     sta $d012
-    lda #<irq_horizon
+    lda vec_hz
     sta $fffe
-    lda #>irq_horizon
+    lda vec_hz+1
     sta $ffff
+    lda fr_since
+    cmp #$80
+    bcs it_fs
+    inc fr_since
+it_fs:
     lda flip_req
     beq it_keep
+    lda fr_since
+    cmp pace
+    bcc it_keep
     lda pend_d018
     sta view_d018
     lda #0
     sta flip_req
+    sta fr_since
+    lda #1
+    sta pass_go
 it_keep:
-    lda view_d018
-    sta $d018
     ldx #SKY_COLOR
     lda #SPLIT_TOP-1
 it_wait:
     cmp $d012
     bcs it_wait             ; loops while SPLIT_TOP-1 >= raster line
     stx $d021
+    ; $d018 (view screen and charset) in the same window as in irq_horizon: after the last
+    ; g-access of SPLIT_TOP. Written earlier, the last lines of row 1 would show its blanks
+    ; ($20) with the view charset: a white line above the view.
+    lda turbo_on
+    bne it_turbo
+    ldx #8                  ; 1 MHz: 4+2+2+39+4+4 = 55 cycles after the $d021 write (estimate)
+it_delay:
+    dex
+    bne it_delay
+    lda view_d018
+    sta $d018
+    jmp irq_done
+it_turbo:
+    ldx view_d018           ; turbo: poll for the next line, see irq_horizon_t
+    lda #SPLIT_TOP
+it_wait2:
+    cmp $d012
+    bcs it_wait2
+    stx $d018
     jmp irq_done
 
 irq_horizon:
@@ -72,9 +104,9 @@ irq_horizon:
     stx irq_x
     lda #LN_IRQ_HUD
     sta $d012
-    lda #<irq_hud
+    lda vec_hud             ; irq_hud or irq_hud_t (before the raster wait: no timing effect)
     sta $fffe
-    lda #>irq_hud
+    lda vec_hud+1
     sta $ffff
     lda view_d018           ; view screen, flipped charset (bottom half)
     eor #D018_FLIP
@@ -129,6 +161,11 @@ iu_delay:
     nop
     lda #D018_HUD
     sta $d018
+hud_tail:
+    lda speed_req           ; F3: change the CPU speed here, after the last split of the frame,
+    beq ht_no_speed         ; so speed and handlers always match (src/pace.asm)
+    jsr speed_apply
+ht_no_speed:
     inc frame_count
     ; 50 Hz logic ticks: every frame on PAL, 5 of 6 frames on NTSC. The main
     ; loop counts ticks_in against its own ticks_out (main.asm).
@@ -142,6 +179,17 @@ iu_delay:
     sta ntsc_frame
     beq irq_done        ; always taken: this NTSC frame has no tick
 irq_tick:
+    lda #$ff                ; joystick sample of the new tick (src/input.asm)
+    sta $dc00
+    ldx ticks_in
+    inx
+    txa
+    and #$0f
+    tax
+    lda $dc00
+    sta joy_buf,x
+    lda kb_row              ; scan_keys may be reading its keyboard row right now
+    sta $dc00
     inc ticks_in
 
 irq_done:
@@ -150,6 +198,60 @@ irq_done:
     ldx irq_x
     pla
     rti
+
+; M2.4i turbo handlers (used when turbo_check measured a real speed-up, src/pace.asm). The delay
+; loops of the 1 MHz handlers above are counted in cycles of a 1 MHz CPU, so here the $d018 write
+; waits for the raster to reach the NEXT line instead: the poll sees the new line within about
+; 2 cycles (1 MHz units) of its start, so the write lands at cycle ~1-6 of that line, inside the
+; window (cycle 56 of the split line to cycle 11 of the next). $d021 uses the same poll as before.
+irq_horizon_t:
+    pha
+    stx irq_x
+    lda #LN_IRQ_HUD
+    sta $d012
+    lda vec_hud
+    sta $fffe
+    lda vec_hud+1
+    sta $ffff
+    lda view_d018
+    eor #D018_FLIP
+    sta ih_d018
+    ldx #GROUND_COLOR
+    lda #SPLIT_HORIZON-1
+iht_wait:
+    cmp $d012
+    bcs iht_wait
+    stx $d021
+    ldx ih_d018
+    lda #SPLIT_HORIZON
+iht_wait2:
+    cmp $d012
+    bcs iht_wait2           ; loops while SPLIT_HORIZON >= raster line
+    stx $d018
+    jmp irq_done
+
+irq_hud_t:
+    pha
+    stx irq_x
+    lda #LN_IRQ_TOP
+    sta $d012
+    lda #<irq_top
+    sta $fffe
+    lda #>irq_top
+    sta $ffff
+    ldx #HUD_COLOR
+    lda #SPLIT_HUD-1
+iut_wait:
+    cmp $d012
+    bcs iut_wait
+    stx $d021
+    ldx #D018_HUD
+    lda #SPLIT_HUD
+iut_wait2:
+    cmp $d012
+    bcs iut_wait2
+    stx $d018
+    jmp hud_tail
 
 irq_x:
     .byte 0

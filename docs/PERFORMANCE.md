@@ -803,3 +803,530 @@ counts are unchanged (only constants moved) and the VIC bank does not change the
 Right 1000 ms: heading $24 (36 steps). Then up 2000 ms in open space: X $8080 -> $8276, Z $8080 ->
 $821f = 651 units (M2.4d: 650). From the start, heading 0, up 2000 ms: X $80d1, Z $8288 = 526 units,
 the probe slides around the pillar ahead (as before: 526) and ends outside the pillars.
+
+## M2.4f cheaper combining
+
+Goal: win back the frame time M2.4d combined characters cost, picture unchanged. Result: **partly**.
+The draw is 11 % cheaper than M2.4e on average (measured), but still about 30 % dearer than M2.4c;
+PAL stays at 0-0.2 % two-frame passes in the meter scenario, NTSC stays at its 20-24 % floor.
+
+### What changed (`src/view.asm`; allocation order and reuse rules are unchanged, so
+`render()` in `tools/view_ref.py` is unchanged)
+
+- **Overlap test per pillar.** The 40 cell columns form 8 groups of 5; `P_U` holds the groups already
+  drawn, `P_OV = groups of this pillar AND P_U` (tables `dp_ge8`, `dp_le8`). `P_OV = 0`: the pillar
+  uses the plain M2.4c fill (`dpf_*`). Estimate (Python, random states): 25 % of pillars take the slow
+  path, 3.1 pillars a draw.
+- **Edge flags on the slow path.** Only the bottom row cell of the left/right edge column says (the
+  screen is the oracle) whether an earlier pillar covers that column; rows below the top row then use
+  the plain loop when neither edge is covered (`P_LF`, `P_RF`, `P_BP`). Single-column pillars take the
+  slow path only if `P_OV <> 0` and that cell is not empty.
+- **`OA` table (`$bf00`).** Pixel union of every character. A full-height nearer cell hides the old one
+  when `OA[old] AND NOT mask = 0`, without building anything; the new spare code gets
+  `OA[new] = rest OR shade mask`.
+- **Full-fill build loop (`cf_*`)**: 27 cycles a row, only the low byte of the slot address is patched
+  (all slots are in page `$ef`); the general loop stays for top-row partial fills (`cm_gen`).
+- Shade pixel byte by table (`dp_sht`) instead of a subroutine.
+
+### Cost (measured, X64 IDE, on-C64 CIA probe, 200 random states x 2 buffers; average cycles a draw, jsr/rts removed)
+
+Probe: PAL seed 1, NTSC seed 2 (video modes differ only in the states, the CPU cycles are the same).
+Class 0 = no shared cell, 1 = only hidden or cached cells, 2 = spare characters built.
+
+| | class 0 | class 1 | class 2 | mix average (PAL) |
+|---|---|---|---|---|
+| PAL n | 298 | 22 | 80 | |
+| M2.4c | 1682 | 2572 | 2676 | 1930 |
+| M2.4d/e | 2107 | 4811 | 5015 | 2837 |
+| M2.4f | 1879 | 3806 | 4524 | 2514 |
+| NTSC n | 304 | 10 | 86 | |
+| M2.4c | 1678 | 2500 | 2849 | |
+| M2.4d/e | 2094 | 4317 | 5192 | |
+| M2.4f | 1868 | 3312 | 4712 | |
+
+Maximum draws (PAL): 8294 (M2.4f), 8591 (M2.4d/e), 5009 (M2.4c). The new draw gave a byte-identical
+result to M2.4d/e (screen top 9 rows, combined characters, flipped copies, cache count, next code) in
+all 800 draws of both runs (mismatch 0). The gain per single step was not measured separately; only the first build (overlap test, `OA`, full-fill
+loop: 1913 / 3852 / 4435) and the final build above were. The edge flags and plain-rows shortcut added
+little (class 1 and 2 did not improve).
+
+### Dropped
+- Testing only rows up to the deepest earlier pillar (`P_RR`): no gain, +100 cycles.
+- Persistent pair cache across draws: not done (would make the result depend on history, the oracle
+  would need the whole draw history).
+- Clear and mirror untouched.
+
+### Where the cost still sits
+With `cmb` replaced by a plain store the draws still cost about 3300 (class 1) / 3450 (class 2): the slow
+path (flags, top-row tests, per-row flag tests) is about +750 over M2.4c per shared draw. The remaining excess over M2.4c is +200 (class 0), +1300 (class 1), +1800 (class 2).
+Not tried: 16 column groups (false positives 25 % -> 22 %), 2x unrolled `cf_row`, lazy per-column tests.
+
+### Checks (measured)
+- Python: `pixels() == ideal_pixels()` on 10000 random states, both buffers: 19994 equal, 0 different,
+  6 draws with spare-code overflow skipped.
+- C64 against `tools/view_ref.py` byte for byte (draw list, top 9 rows, combined characters and flipped
+  copies): NTSC 2 states with shared cells (2 combined characters each, both buffers), PAL 1 state with 5
+  pillars and 4 combined characters (both buffers), PAL 1 state with 6 pillars and 2 combined characters
+  (the shown buffer; the other buffer held the previous pass), and the fallback path with the spare codes
+  temporarily capped to 0 (`render(..., spare_cap=0)`, 5 pillars, 2 overflows, both buffers; the cap was
+  then removed). Mirror rows not re-read (the mirror code is unchanged). No state had three pillars in a
+  single column; the bench covered random states with up to 10 spare codes needed.
+
+### Frames per pass (HUD histogram, no probe; turn 3 s, forward 4 s, zig-zag 8.4 s = 600 ms up / 600 ms left or right)
+
+| System, phase | passes | 2-frame passes |
+|---|---|---|
+| PAL turn, run 1 / 2 | 151 / 151 | 0 / 0 |
+| PAL forward, run 1 / 2 | 204 / 201 | 0 / 0 |
+| PAL zig-zag, run 1 / 2 | 423 / 427 | 0 / 1 (0.2 %) |
+| NTSC turn | 149 | 30 (20.1 %) |
+| NTSC forward | 199 | 39 (19.6 %) |
+| NTSC zig-zag | 405 | 98 (24.2 %) |
+
+NTSC was run once (not twice). M2.4c: PAL 0 %, NTSC about 19.6 %; M2.4e: PAL zig-zag 0-7.6 %, NTSC 20-23 %.
+
+### Speed and collision (measured, PAL)
+Right 1000 ms: heading $25 (37 steps). Up 2000 ms in open space: X $8080 -> $8280, Z $8080 -> $8210 = 650
+units. HUD PASS/S 50.
+
+### Build
+7285 bytes PRG (data tail included), 0 errors, 0 warnings; the
+probe build was 9027 bytes and has been removed.
+
+## M2.4g smooth turning
+
+### Problem and idea
+The view used only the integer heading (256 steps a turn, 3.4 px a step at the view centre). TURN_RATE
+is 187/256 = 0.73 step per tick, so the picture jumped 3.4 px on most ticks and stood still on about
+27 % of them (HEAD_F was ignored by the view). Now HEAD_F rotates every surviving pillar by
+d = HEAD_F/256 * 2 pi/256 (max 0.0245 rad): lat' = lat - depth*d, depth' = depth + lat*d.
+Both products come from two small square tables (`a*d` as `((a+G)^2 - (a-G)^2)/4`, G = d * 2048 rad
+in 0..50), applied inside `bv_project` after the normalisation (see the header of `src/project.asm`).
+No new reciprocal tables (n = -2 and n = 4 never occur: 1.5M random states, Python). Per-heading
+tables and the cached pillar terms stay valid for the integer heading; the cost lands only on the
+projection of the surviving pillars. Culls, colour and the depth key use the unrotated depth.
+
+The heading tables are now built from a 16-bit sine (`src/sin16tab.inc`, 640 bytes): with the 8-bit
+sine the rotation worked, but the sine rounding showed as uneven steps (Python: max step error 2.61 px,
+evenness 4 px, mean 0.473; 16-bit: 1.41 / 2 / 0.394). `update_player` walks along the heading
+interpolated with HEAD_F (speed unchanged), otherwise the view would look up to 1.4 degrees ahead of
+the walk direction (about 7 px/s drift at depth 150, estimate).
+
+### Turning evenness (Python oracle, `tools/jitter_check.py ... turn`, 16000 states x 2 directions, 3.44M edge steps)
+| | M2.4f | M2.4g |
+|---|---|---|
+| max error of the step vs the ideal step | 4.33 px | 1.41 px |
+| mean step error | 1.514 px | 0.394 px |
+| edge reversals | 0 | 0 |
+| ticks where an edge within 40 px of the centre does not move although the continuous step is >= 1 px | 26.9 % | 0.0 % |
+| largest change of step between two ticks | 8 px | 2 px |
+| pillar width step error | 4.18 | 2.07 |
+
+These are Python numbers (same maths as the C64, which matches the oracle byte for byte, below).
+Per-tick evenness was not measured on the C64 itself.
+
+### Walking (Python, `tools/jitter_check.py ... walk`, all 256 headings, 4 lateral offsets, both directions)
+| | edge error | width error | half error | edge reversals | width reversals |
+|---|---|---|---|---|---|
+| M2.4f (reference table sine) | 1.20 | 1.83 | 1.07 | 0 | 21 |
+| M2.4g, HEAD_F = 0 (table) | 1.29 | 1.91 | 1.00 | 0 | 197 |
+| M2.4g, HEAD_F in {0,37,90,140,200,255} (true sine) | 1.32 | 1.92 | 1.08 | 0 | 818 |
+| M2.4g view with exact-sine movement (test only) | 1.20 | 1.87 | 0.96 | 0 | 0 |
+
+The extra width reversals come from the 8-bit-sine walk direction being up to about 0.2 degrees
+off the precise view axis (the view maths alone is as good as M2.4f). Edge errors grow by at most 0.12 px.
+
+### HEAD_F = 0 against M2.4f
+Not identical, because of the 16-bit sine tables (rounding): 300k random states, 62562 pillars visible in
+both: 28262 identical, 30930 differ by 1 px, 50 by 2 px, 1 by 3 px; 244 pillars have another cull
+result (at the boundaries). Python.
+
+### Cull proof
+`tools/gen_cullarc.py` `check`: 24,000,000 random states with random HEAD_F, 4,300,900 visible
+pillars: 0 dropped by the lateral cull, 0 outside their arc. `cullarc.inc` and the pass-cull thresholds
+are unchanged (Python).
+
+### Checks (measured, X64 IDE; C64 against `tools/view_ref.py` byte for byte: draw list, top 9 rows of both buffers, combined characters)
+- PAL start, HEAD_F 0: PASS (draw list `l 03 40, r 0e 56, half 17 2e`).
+- PAL, X $8080 Z $8080, HEAD_F $b9 (right 530 ms): PASS.
+- PAL, X $817a Z $8309, HEAD_F $62 (up, left, up): PASS.
+- PAL, same place, HEAD_F $d6 (right 560 ms): PASS, mirror rows of both buffers checked too.
+- PAL, start position, HEAD_F $a8 (right 2.4 s): PASS.
+- PAL, start position, HEAD_F $44, shared cells (2 combined characters in each buffer): PASS.
+- PAL, start position, HEAD_F $bf (left 3.8 s), shared cells: PASS.
+- NTSC, start position, HEAD_F $89 and $fd: PASS (full compare).
+No mismatch in any state. Not checked on the C64: the spare-code overflow path, mirror rows in all
+states (one state only).
+Edges while turning right on the C64 (NTSC, 60 ms holds, six reads): the smallest left edge went
+90, 82, 72, 67, 62, 52: one direction, no reversal. The holds are not locked to ticks, so this
+shows the direction only, not the per-tick evenness. Captures PAL and NTSC while turning: no stray cells,
+no flicker seen (a very near pillar is black, as before).
+
+### Cost (measured, X64 IDE, PAL, CIA probe around `build_view`, probe removed again; average cycles of a pass that rebuilt, IRQ included)
+| | M2.4c (last probe table) | M2.4g |
+|---|---|---|
+| walking (up 4 s, n = 200) | 4321 | 4999 |
+| turning (right 3 s, n = 151) | 6925 | 6800 (max 9723) |
+
+The baseline is the last probe table (M2.4c); M2.4d-f did not change `build_view`, but the baseline
+was not re-measured. Walking costs about 16 % more (rotation on every projected pillar, about 150
+cycles each, estimate). Turning costs about the same on average: about 27 % of the ticks (no
+integer heading change) now only redo the projection. The walking maximum was not read (the probe
+slot was overwritten by HUD text). Start-up (`tb_init` with the 16-bit sine plus `rot_init`): estimate
+0.7M cycles (was about 0.5M), not measured.
+
+### Frames per pass (HUD histogram, no probe; turn 3 s, forward 4 s, zig-zag 8.4 s = 600 ms up / 600 ms left or right)
+| System, phase | passes | 2-frame passes |
+|---|---|---|
+| PAL turn, run 1 / 2 | 151 / 152 | 0 / 0 |
+| PAL forward, run 1 / 2 | 198 / 198 | 3 (1.5 %) / 2 (1.0 %) |
+| PAL zig-zag, run 1 / 2 | 429 / 419 | 2 (0.5 %) / 8 (1.9 %) |
+| NTSC turn | 150 | 30 (20.0 %) |
+| NTSC forward | 199 | 43 (21.6 %) |
+| NTSC zig-zag | 423 | 85 (20.1 %) |
+
+M2.4f: PAL 0-0.2 %, NTSC 20-24 %. NTSC is at its usual floor (NTSC was run once). PAL now has a few
+two-frame passes in forward and zig-zag (0.5-1.9 %): a small measured regression from the extra cost
+of walking passes. PASS/S reads 50 on the HUD.
+
+### Speed and collision (measured, PAL)
+Right 1000 ms: HEAD_F $86 (the step count was not read; the walk direction that follows,
+atan2(507, 405) = 51.4 degrees, fits 36.5 steps of 1.406 degrees). Up 2000 ms in open space:
+X $8080 -> $827b, Z $8080 -> $8215 = 650 units (M2.4f: 650). From the start, up 2000 ms:
+X $80d1, Z $8288 = 526 units, the probe slides around the pillar ahead (as before).
+
+### Build
+8309 bytes PRG (data tail included; was 7285: the 640-byte `sin16tab.inc` and the rotation code),
+0 errors, 0 warnings. The probe build was 8458 bytes and has been removed (`src/probe.asm` deleted,
+the two probe edits of `main.asm` reverted).
+
+
+## M2.4h walking and turning together
+
+The real Ultimate showed PASS/S falling to 39. All earlier tests pressed one direction at a time;
+walking and turning together (input class 3 of the histogram) is the worst case: the heading
+changes, so the cached pillar terms are rebuilt, and the walk moves every pillar too.
+
+### Test method: two directions at once
+Temporary hook in `read_input` (removed again, nothing of it is in the build): fire = up + left
+(up + right every other 128 reads, about 2.5 s), and on the first read the player state is set from
+a table (default = the start state). Input script: `input_sequence` fire for 2000 + 2000 + 2000 +
+2000 + 1700 ms (one call lasts at most 10 s). Read the histogram (72 bytes at `$ba80`) after the
+run; class 3 = indices 24..31 (low) and 56..63 (high). A temporary CIA probe (`src/probe.asm`, also
+deleted) split a pass into: input and meter, `update_player`, scan, player term, pillar terms,
+projection and insert, `redraw_prepare`, flip wait, clear, draw, mirror, HUD. The probe costs about
+95 cycles a mark and about 1.7k a pass, so its percentages are higher than the real ones.
+
+### Before (measured, X64 IDE, PAL, class 3, probe build, 417 passes, cycles per pass, probe overhead included)
+| Part | average | slowest pass |
+|---|---|---|
+| input + meter | 2525 | |
+| update_player | 1874 | |
+| scan | 184 | |
+| player term | 1407 | |
+| pillar terms (rebuilt every heading step) | 2451 | 4680 |
+| projection + insert | 4796 | 9230 |
+| redraw_prepare | 610 | |
+| clear | 1648 | |
+| draw | 2988 | |
+| mirror | 2516 | |
+| HUD + tail | 672 | |
+
+Work without idle and wait: average 19.1k, slowest pass 32.0k cycles (a PAL frame has 19656, of which
+about 1.6k go to badlines and IRQs). Without the probe the coordinator measured 23 two-frame passes
+of 353 (6.5 %) on PAL (X64 IDE), against 0 % turning alone and 1 to 1.5 % walking alone.
+Python cost model (random states, 16.5 pillars in the list, 6.4 terms survivors, 3.5 projected):
+the pillar terms cost about 345 cycles per survivor, the box clear and mirror about 2.85k together.
+The slowest probed pass (32.0k) had a terms rebuild, many projected pillars and a big redraw at once.
+A Python ranking of the worst stretches along a curved walk and a drive to that spot was not done;
+the hook walk (alternating left and right arcs from the start) was the worst path measured.
+
+### What was changed
+1. Base-heading hysteresis (`src/project.asm`, `bv_head` in zero page `$d0`). The cached pillar terms,
+   the heading table pointers, the player term sin/cos and the arc cull use a base heading `b`; the
+   view is the base rotated by a signed offset s = (heading - b) * 256 + HEAD_F in [-256, 255], so
+   G is signed (-50..50): G = sign(s) * (((|s| * 201) >> 8) + 2) >> 2. The terms stay valid while
+   heading + HEAD_F / 256 lies in [b - 1, b + 1); otherwise the base moves 2 steps in the turning
+   direction (a far jump takes the heading). Terms are rebuilt about every 2nd heading step instead
+   of every step. Rotating by atan(d) with scale (1 + d^2 / 2) is a depth/size error of 0.12 % at most.
+   The arc table of the cull (`src/cullarc.inc`, `tools/gen_cullarc.py`) was widened (WIDEN 3) for
+   the signed window. Cull proof (Python, 28 seeds x 500k = 14M random states): 2 510 395 visible
+   pillars, 0 lost to the lateral cull, 0 lost to the arc. Oracle: `tools/view_ref.py`
+   `build_view(..., base)`.
+   Win: terms 2451 -> 1880 cycles on average (measured, probe build).
+2. HUD digit cache (`hex_out` skips a digit pair that has not changed; `hx_force` for the first
+   draw): HUD + tail 672 -> 614 cycles (measured, probe build).
+3. Redraw per pillar instead of one box (`src/view.asm`): each buffer keeps two saved lists (slot
+   0/1) and `redraw_prepare` leaves the old list in the other slot. `clear_old` clears the rectangle
+   of every pillar of the old list (both halves), `draw_pillars` draws as before, `mirror_new` copies
+   the rectangle of every pillar of the new list. Python model (mean over curved walks): clear +
+   mirror 913 + 848 cycles per pass against 1104 + 1743 for the one box. Measured (probe): clear
+   1631 -> 1591, mirror 2515 -> 2162. The picture is byte identical (below).
+4. `update_hud` moved before the flip wait (it writes the HUD screen, not the hidden view screen), so
+   it runs in time that was waiting anyway.
+
+### After (measured, X64 IDE, probe build, class 3, PAL, 1463 passes)
+Average work 17.4k (was 19.1k), slowest pass 28.8k (was 32.0k). The probe marked 3.6 % two-frame
+passes (15 % in the first probe run, 11.2 % after items 1 and 2). NTSC (probe build): 26.1 %.
+
+### Frames per pass (HUD histogram, no probe, X64 IDE, final build)
+| System, class | passes | 2-frame passes |
+|---|---|---|
+| PAL, 3 (walk + turn, hook; 10 s only) | 510 | 3 (0.6 %): TOO SHORT, the 60 s walk gives 2.4 %, see round 2 |
+| PAL, 1 (up, 4 s) | 208 | 0 |
+| PAL, 2 (right, 3 s) | 157 | 0 |
+| NTSC, 3 | 394 | 91 (23.1 %) |
+| NTSC, 1 | 210 | 42 (20.0 %) |
+| NTSC, 2 | 158 | 32 (20.3 %) |
+| NTSC, 0 (idle) | 489 | 97 (19.8 %) |
+
+Before (coordinator, no probe, PAL class 3): 23 of 353 (6.5 %). NTSC sits on its usual floor of
+about 20 % (one frame in six has no logic tick); class 3 is 3 points above it. Not done: each path
+twice (every row above is one run), the lowest PASS/S of a one-second stretch (the histogram holds
+no per-second minimum; the HUD value was not read during the run), and a before run without the
+probe on the same path.
+
+### Picture check (measured, X64 IDE, final build)
+`cmp_c64` (scratch script over `tools/view_ref.py`) compared draw list, top 9 rows of both view
+buffers, bottom 9 rows (mirror) and combined characters with the oracle after curved walks:
+
+| System | state | base | combined characters | result |
+|---|---|---|---|---|
+| PAL | PX $7727.8b PZ $832c.76, heading $e5, HEAD_F $b4 | $e5 | 2 | all PASS (probe build with the same redraw code) |
+| PAL | PX $7e67.8d PZ $839a.22, heading $a0, HEAD_F $4f | $a1 (o = -1) | 0 | all PASS (bottom rows 6-8 assumed empty, not read) |
+| NTSC | PX $89bc.68 PZ $7a5e.8d, heading $23, HEAD_F $10 | $23 | 0 | all PASS |
+| NTSC | PX $8d84.3e PZ $7894.e0, heading $51, HEAD_F $d0 | $51 | 2 (shared cells) | all PASS |
+
+One more PAL state (PX $7dc2, o = -1, 4
+pillars) passed with the build before item 3 (draw list and top rows only). So 4 states with the final
+redraw code, 2 on NTSC: fewer than the 6 asked for. "Right after a cell crossing" was not hit on purpose
+(every state comes after a walk over several cells). The hysteresis list equals a full rebuild by
+construction (the terms are a pure function of the base heading) plus the cull proof above; a
+separate Python long-walk comparison of an incremental against a full rebuild was not written.
+Capture (PAL, after a curved walk): clean picture, no stray cells (one capture; no NTSC capture, none
+during the motion: `input_sequence` blocks).
+
+### Jitter (`tools/jitter_check.py new 1 turn 1500`; the turn mode now follows the base policy)
+Turn: max edge step error 1.42 px (M2.4g 1.41), mean 0.394 (0.394), 0 reversals, stall 0.0 %, width
+step error max 1.88 px. Walk mode (offset 0 only, unchanged): max 1.32 px, 0 reversals (M2.4g 1.32).
+The walk with negative offsets was not added to the script.
+
+### Speed and collision (measured, X64 IDE PAL)
+From the start, up 2000 ms: X $80d1 (as before), Z $82a8 (M2.4g: about $8288; the wall-clock start of
+the input differs by a few ticks). Right 1000 ms: heading $27 + HEAD_F $72 = 39.4 steps (M2.4g: about
+36.5; the logic code is unchanged and the hold time of `input_sequence` varies, not repeated). Up
+2000 ms in open space (650 units) was not repeated.
+
+### Dropped / not done
+- Plus or minus 2 step window (needs RQ/RD range extension, +200 cycles of abs handling).
+- Triple buffering (no spare character codes, ticks are real-time).
+- Projection unrolling, cheaper player term, cheaper `update_player` (estimated about 1.2k together; the
+  "not needed at 0.6 %" was wrong, see round 2). The plain-fill column-major draw was built in round 2.
+- Hook and probe are removed; the round-1 final build was 8882 bytes (end of the PRG $0801 + 8882 = $2ab3,
+  data tail included), 0 errors, 0 warnings.
+
+
+## M2.4h round 2: the 60 s curved walk (PAL, X64 IDE)
+
+### Correction of round 1
+The "0.6 % two-frame passes on PAL class 3" above came from a 10 s hook run (510 passes) that did not
+meet the heavy stretches. The coordinator's 60 s hook walk (12 x 256 reads, up + left / up + right every
+128 reads, round-1 final build): 62 one-second windows, 46 at 50 PASS/S, mean 48.8, minimum 36; class 3:
+2 999 one-frame and 73 two-frame passes = 2.4 %, in clusters (measured, X64 IDE, PAL, no probe).
+Slow seconds hold several or near pillars: below 47 PASS/S the mean was 3.6 drawn pillars, 17 columns,
+102 cells (at 50: 2.5, 11, 57). Worst second of that run: start X $594E Z $99C4 heading $D1, 7 pillars,
+29 columns, 171 cells, half height up to 72.
+
+### What was built
+`draw_pillars` writes the rows below the top row of every plain pillar column by column into BOTH halves
+(unrolled `sta` pairs, entered at a patched `jmp`, 16 stores for 8 row pairs, `dca_jmp` / `dcb_jmp` in
+`src/view.asm`), so those pillars need no mirror pass: only the top row cells are copied (`mirror_top`,
+list `MT_LIST` `$4300`, count `MT_N` `$69`). Pillars drawn through the combined-character path
+(`dpt_t`, `ds_go`) go into `MR_LIST` (`$4310`, count `MR_N` `$6b`) and are mirrored as a rectangle by
+`mirror_new` as before. Single-column plain pillars use the same code (`dpf_rows`). The bytes of the
+picture are unchanged (checked below).
+
+Not built (no time left in the round): projection unrolling / inlined multiplies, cheaper player term,
+cheaper `update_player`, skipping pillars that a nearer one covers completely, not clearing cells the
+new picture overwrites (the slow path reads cell emptiness, so that would not be exact), keeping terms
+rebuild, cell crossing and big redraw out of the same pass.
+
+### 60 s walk after round 2 (measured, X64 IDE, no probe, same hook, 63 windows; walk 1 PAL reproduced twice)
+| Walk | System | windows at 50 | mean | minimum | slowest stretch |
+|---|---|---|---|---|---|
+| 1 (game start state, as the coordinator's) | PAL | 48 of 63 | 49.14 | 33 | windows 53-55: 44, 33, 43 |
+| 2 (start X $7a40 Z $6b90 heading $20) | PAL | 47 of 63 | 48.44 | 35 | windows 31-35: 42, 42, 38, 39, 45 |
+| 1 | NTSC | 41 of 63 | 48.63 | 37 | scattered 41..47 |
+
+Before (coordinator, PAL, round-1 build, walk 1): 46 of 62 at 50, mean 48.8, minimum 36. The mean rose by
+0.35 and 2 more windows reach 50, but the MINIMUM DID NOT IMPROVE (33 against 36): the target of 49-50 as
+the minimum is NOT reached. The path is not the coordinator's (a slower pass moves the player fewer ticks
+per read, so the path depends on the build), so the two minima are not a like-for-like comparison. The
+worst stretch of walk 1 (windows 53-55, X $5316..$51EB, Z $9985..$997A, heading $D1..$AC) is, by the Python
+model (not measured on the C64): a cell crossing in Z ($98 -> $99) while turning at 36.5 steps/s, 6
+pillars, 158 to 284 cells, half 72.
+
+### Measured cost of heavy scenes (X64 IDE PAL, temporary CIA probe, about 1.7k per pass of probe overhead)
+- From the start of a heavy scene X $CEC4 Z $96A1 heading $B7 (6.5 pillars, 208 cells average), first 50
+  passes: average work 25.6k cycles (probe included), slowest pass 55.1k; 56 % of the passes over 18 432.
+  Parts (average / slowest): update_player 3434 / 10189, terms 2546 / 5270, projection 6974 / 11608,
+  clear 2236 / 6284, draw 5647 / 13465, mirror 1771 / 5358.
+- Cold pass (first pass of a static 7-pillar, 421-cell, half-72 scene with 6 combined characters): 35.7k
+  cycles: projection 9.5k, draw 12.9k, mirror 5.5k, terms 4.7k.
+- The coordinator's worst spot X $594E Z $99C4 heading $D1 (3 pillars at that exact state): first 50
+  passes average work 9.8k, slowest 18.3k, none over 18 432.
+- A before/after of the SAME window does not exist: the "before" probe run (255 passes of a 5 s walk,
+  average work 14.3k, clear 1477, draw 2682, mirror 898) and the "after" run (the first 50 passes of the
+  same start, average work 9.8k, clear 653, draw 1322, mirror 422) cover different parts of the walk, so no
+  gain in cycles is claimed from them. Python cost model (`sim4.py`, estimate): about 0.8k per heavy pass.
+
+### Picture check on the final redraw code (measured, X64 IDE; scratch script over `tools/view_ref.py`)
+Draw list, Fletcher sums of screen rows 2..19 (top and mirrored bottom half) of BOTH view buffers, and the
+combined characters of both buffers, against the oracle with the same base. All PASS:
+
+| # | System | state | base | pillars | max half | cells | comb. chars |
+|---|---|---|---|---|---|---|---|
+| 1 | PAL | static PX $CEC4.84 PZ $96A1.72 heading $B7 | $B7 | 7 | 72 | 421 | 6 |
+| 2 | PAL | walk end PX $D250.6E PZ $9F84.87 heading $60 HEAD_F $D8 | $60 | 5 | 40 | 89 | 4 |
+| 3 | PAL | walk end PX $CFC9.6A PZ $81F2.B7 heading $B9 HEAD_F $4E | $BA (o = -1) | 4 | 65 | 104 | 0 |
+| 4 | NTSC | walk end PX $9E33.8C PZ $8575.C9 heading $13 HEAD_F $8A | $13 | 4 | 71 | 124 | 2 |
+| 5 | NTSC | walk end PX $9F6D.B0 PZ $85FE.3D heading $20 | $21 (o = -1) | 4 | 36 | 63 | 0 |
+| 6 | NTSC | walk end PX $9F6E.B0 PZ $85F8.3D heading $20 | $21 (o = -1) | 4 | 36 | 71 | 0 |
+| 7 | NTSC | walk end PX $9EA2.B6 PZ $8573.5A heading $1D HEAD_F $C4 | $1D | 3 | 25 | 41 | 2 |
+| 8 | PAL | walk end PX $5507.95 PZ $9705.F4 heading $D3 (probe build, same redraw code) | $D3 | 4 | 25 | 40 | 0 |
+
+(State #7 first showed FAIL for the combined characters of buffer B because the dump was mistyped by
+hand; re-read from the C64 it matched the oracle.) Only #1 is a heavy scene
+(5+ pillars with half 72); #2 has 5 pillars but half 40. A state right after a cell crossing was not
+obtained: the walks end at arbitrary points (#5 and #6 end just before a Z crossing). States are read
+after 12 idle passes, so both buffers hold the final list.
+
+### Proof over long curved walks (Python: 32 walks x 6 000 ticks, 153 701 passes of 1 or 2 ticks, 61 002
+base moves, 0 far jumps, random left / right / up segments)
+(a) the survivors of the arc cull at the base (`src/cullarc.inc`) projected at (base, s) give EXACTLY the
+list of `view_ref.build_view(base=b)` in every pass: 0 differences in 153 701.
+(b) the on-screen pillars of the base view against those of the exact heading (heading + HEAD_F / 256, no
+base): the SET differs in 181 passes (0.12 %), always by one pillar. In a detail run of 8 walks all 44
+differing pillars are borderline: 31 only in the base view, 13 only in the exact view; the edge is 1 px
+apart at the screen limit (left 159 against 160, -1 against 0) or the near cut of the depth key flips. No
+pillar is lost to the cull; the differences are 1 px roundings of the rotation at the border.
+
+### Jitter, offset -1 (`JITTER_OFFSET=-1 python -I tools/jitter_check.py new 8 walk`, heading step 8)
+Base b = heading + 1, s = -256 + hf, 312 832 ticks: max edge step error 1.27 px (offset 0: 1.27), 0
+reversals (0), width step error max 1.88 (1.92), half height step error max 1.08 (1.08).
+
+### Speed, turn rate, collision (measured, X64 IDE PAL)
+Right 1000 ms from heading $00: $25.41 = 37.25 steps (first hold, about 51 ticks); right 1000 ms again:
+$49.C7 - $25.41 = 36.52 steps. The logic rate is 187/256 a tick = 36.5 a second (estimate): unchanged;
+round 1's 39.4 was a start-up sample of the hold time, not a different rate.
+Collision: from the start, up 4000 ms (about 220 ticks): C64 X $80D1 Z $8506.D8; `tools/collide_ref.py`
+(`U:200`) gives X $80D1 Z $8506: the same cell and offset (the wall-clock length of the hold differs by a
+few ticks, the position is the same because the pillar stops the walk).
+Captures (PAL, NTSC): clean pictures, PASS/S 50 shown on both.
+
+### Status of the build
+Hook and probe removed; the clean build is 9228 bytes by the IDE (end of the PRG $0801 + 9228 = $2c0d, data tail included) (0 errors, 0 warnings). Zero page `$5e`
+(`RD_T`), `$69` `MT_N`, `$6a` `P_STOP`, `$6b` `MR_N`; lists `$4300-$431f`.
+
+## M2.4i frame rate option (X64 IDE)
+
+All numbers below are **measured (X64 IDE)** unless marked estimate. The real Ultimate was not touched.
+
+### What was built
+- **Pace.** `pace` = frames between two flips: 2 (half: 25 fps PAL / 30 fps NTSC) or 1 (full: 50 / 60).
+  `irq_top` takes a pending flip only when `fr_since >= pace` (frames counted in the IRQ), and then sets
+  `pass_go`. In half mode the main loop starts a pass only when `pass_go` is set, i.e. right after a flip, so
+  a pass has two whole frames and the flips land 2 frames apart; after an overrun the next flip comes as soon
+  as the picture is ready and the 2-frame cadence continues from there. In full mode (`pace_full` = `$ff`) the
+  loop ignores `pass_go`: the same flow as before. Light scenes cannot run faster than the pace.
+- **Ticks.** Logic stays 50 ticks a second. A half-mode pass covers 2 ticks on PAL; on NTSC the passes get
+  2, 2, 1 ticks (every 6th frame has no tick). `MAX_CATCHUP` 8 is unchanged and still enough: a half-mode pass
+  starts after a flip, so it finds at most the ticks of one flip interval (2-4 frames).
+- **Turbo.** `start` writes `TURBO_D031` = `$04` (6 MHz, badline timing on) to `$d031` first thing, so the
+  start-up work runs fast. After the start-up work `turbo_check` reads `$d031` back: `$ff` = no register
+  (stock C64, C128 in C64 mode; nothing else is done, `$d030` is never written because on a C128 bit 0 means
+  2 MHz and a blank VIC). Otherwise it measures the CPU with CIA 2 timer A (display off, a loop of 51 360
+  CPU cycles; ticks = real 1 MHz clock; speed = round(51 360 / ticks)). Only the measurement counts: below
+  2 MHz it waits half a second and measures again, up to 8 times (the Ultimate keeps 1 MHz for about 2.8 s
+  after a reset through the REST API, c64hover HISTORY), then writes `$d031` = 0 and runs the stock path.
+  Found: full rate and the turbo IRQ handlers. Not found: half rate and the 1 MHz handlers.
+- **IRQ timing under turbo.** `irq_top` is the same code on both (everything new is before its raster wait).
+  `irq_horizon` / `irq_hud` (1 MHz delay loops) are untouched; `vec_hz` / `vec_hud` (set by `turbo_check`)
+  select `irq_horizon_t` / `irq_hud_t` instead: `$d021` as before, then poll `$d012` until the NEXT line and
+  write `$d018` at once (about cycle 1-6 of that line, estimate; the window is cycle 56 to cycle 11).
+  Other 1 MHz assumptions checked: `detect_video` and the start-up loops poll the raster, there are no cycle
+  counts elsewhere; the only timed code is the three IRQs and `tu_measure`.
+- **F1** (keyboard row 0, column 4, edge triggered): `scan_keys` in `read_input` after the joystick sample:
+  `$dc00` = `$fe`, read `$dc01` bit 4, `$dc00` = `$ff` again. It toggles `pace` and redraws the label.
+- **F3** (column 5, same scan): 1 MHz / turbo, only where turbo was found. It sets `speed_req`; `irq_hud` then
+  calls `speed_apply` after the last split of the frame, which writes `$d031` and swaps the raster handlers
+  together. The pace stays. All four combinations checked on PAL, both speeds at full rate on NTSC; X64 IDE
+  reports the CPU at 6 and 1 MHz (measured, X64 IDE).
+- **Joystick** sampled at 50 Hz in every mode: `irq_hud` stores one sample per logic tick in `joy_buf`
+  (16 entries, index = tick number and 15) and `update_player` gets the sample of its own tick (`joy_tick`,
+  src/input.asm). Before, all ticks of a pass used one sample, so at 25 fps a tap counted in pairs of ticks.
+  Check (measured, X64 IDE, PAL): 8 taps of nominally 20 ms at 25 fps turned exactly 13 ticks, an odd number; the
+  same script at 50 fps 9 ticks (the tool's hold times vary, so the two counts are not comparable).
+  `scan_keys` drives `$dc00` too: the IRQ restores it from `kb_row`.
+- **HUD** row 22, columns 24-36: "25 FPS 1 MHZ" etc.; the MHz value is the measured speed, rounded. The
+  PASS/S meter and the histogram are unchanged.
+- **Project machine**: C64 Ultimate, CPU optional, 6 MHz, badline timing on, turbo control
+  U64/C64U Turbo Registers, changes at run time on (F3); palette, SIDs, Command Interface not used.
+  For the stock path: Settings > Project machine > turbo "Not used" (tested), or no machine at all (tested).
+
+### Results (X64 IDE, 60 s S-curve walk: up + left / up + right every 128 ticks, PASS/S logged per second)
+| Video | Machine | Default | HUD | Windows | PASS/S min | mean | at the pace | Frames per pass (class 3) |
+|---|---|---|---|---|---|---|---|---|
+| PAL | stock | half | 25 FPS 1 MHZ | 60 | 23 | 24.97 | 58 of 60 (23 and 24 after one 3-frame pass) | 1: 2 (start), 2: 1779, 3: 6 |
+| NTSC | stock | half | 30 FPS 1 MHZ | 64 | 25 | about 29.8 | 61 of 64 (29, 25, 26 in one heavy stretch) | 1: 2, 2: 1997, 3: 30 (1.5 %) |
+| PAL | turbo | full | 50 FPS 5-6 MHZ | 60 | 50 | 50.0 | 60 of 60 | 1: 5884, nothing else |
+| NTSC | turbo | full | 60 FPS 6 MHZ | 64 | 50 | 50.0 | 64 of 64 | 1: 3194, 2: 798 (the pass after each tick-less frame) |
+
+- NTSC full: PASS/S is 50, not 60: a pass needs a pending tick and one frame in 6 has none, so only 50
+  new pictures a second exist (the label "60 FPS" is the display rate). Half mode on NTSC gives 30.
+- The measured speed in X64 IDE at "6 MHz" is about 5.5 effective (PAL: 9377 ticks for 51 360 cycles = 5.48,
+  a later start showed 6; NTSC: 6): the emulated turbo CPU is slower than 6 x the PAL clock, so the HUD shows
+  5 or 6 on PAL. A real Ultimate is not measured here.
+- Pass work at 6 MHz (CIA timer, excluding the wait for the previous flip), the same walk: PAL 3402 passes,
+  mean 2217 us, slowest 5773 us (probably the cold first pass); NTSC 3509 passes, mean 2230 us, slowest
+  5774 us. A PAL frame is 19 656 us (NTSC 17 095): the slowest pass takes 29 % (34 %) of a frame. The heavy
+  scene of M2.4h round 2 (55k cycles slowest at 1 MHz) would take about 10k us at this speed (estimate, not
+  run).
+- Flip cadence (half mode, PAL stock, the frame number of the last 256 flips): all 255 gaps are 2. After an
+  overrun (the 3-frame passes above) the next flip comes one frame late and the gaps are 2 again. NTSC stock:
+  246 of 255 gaps are 2, 8 are 3 (a stretch of 3-frame passes; an NTSC frame is 17 095 cycles, so 2 frames
+  are 34k), one is the ring seam. Full mode, turbo: PAL all 1; NTSC 1 with a 2 every 6th frame.
+- Unevenness of the NTSC half mode: the passes get 2, 2, 1 ticks, so every third flip moves the player (and
+  the turn) half as far as the other two. Not quantified further, not judged by eye.
+
+### Splits under turbo (same state, stock against 6 MHz)
+Start state at rest (X $8080 Z $8080, 2-3 pillars), PAL and NTSC, captures compared pixel by pixel (scratch
+script): every view pixel is identical (horizon and HUD edge included); the only differences are in the
+pixel rows above the view (see below). Moving: the walk captures were looked at (and a mirror-symmetry
+statistic gave the same scale of noise for stock and turbo), no wrong line seen; no pixel comparison of
+moving states (they cannot be reproduced exactly).
+Existing artefact, not from M2.4i (the captures of builds before it show it too): `irq_top` writes `$d018`
+at line 64, so the last 2 pixel lines of text row 1 (lines 65-66) show character `$20` of the view charset:
+two white lines above the view. Under turbo the write was not aligned to a line, so the start of the top
+line jumped between frames (seen in captures). Fixed: `irq_top` now writes `$d018` in the window at the end
+of SPLIT_TOP, as the horizon split does (delay loop at 1 MHz, poll under turbo). Captures, PAL and NTSC,
+1 MHz and 6 MHz: no white line (measured, X64 IDE). Build with F3 and the joystick buffer: 10033 bytes.
+
+### Picture against tools/view_ref.py (draw list, 9 top rows of both buffers, combined characters)
+| State | Machine | Pillars | Result |
+|---|---|---|---|
+| PAL PX $80D1.00 PZ $8268.20 heading $00 | stock | 2 | PASS |
+| NTSC PX $8127.12 PZ $8115.4C heading $22 base $23 | stock | 3 | PASS |
+| NTSC PX $8130.9E PZ $811D.D4 heading $22 base $23 | turbo | 3 | PASS |
+| PAL PX $7FC2.14 PZ $8152.08 heading $E2 base $E3 | turbo | 5, 4 combined chars | PASS |
+
+### Speed and collision
+Right 1000 ms from the start: PAL stock half $23 (35 steps), PAL turbo full $23, NTSC stock half $25 (37);
+the difference is the length of the key hold. Up 2000 ms from the start: X $80D1 in both modes (the collision
+column as before); Z $8268 (stock half) and $828E (turbo full), also hold timing; the pillar stop was not
+reached. "Open space 650 units" was not measured.
+
+### Not checked
+Real Ultimate (turbo registers, the start-up delay, the `$d018` window at real turbo timing), badline timing
+off, the retry loop of `turbo_check` (the emulator reports the speed at once), a stock-mode full-rate walk, a
+C128.

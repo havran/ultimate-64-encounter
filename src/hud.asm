@@ -117,10 +117,20 @@ update_hud:
     lda DL_COUNT
     ldx #HUD_P_COL
     jsr hex_out
+    lda #0
+    sta hx_force
     rts
 
-; A = byte, X = column on screen row 21: writes two hex digits.
+; A = byte, X = column on screen row 21: writes two hex digits. M2.4h: not when the byte is the
+; one shown in that column already (hx_cache; the first call, hx_force = 1, draws everything).
 hex_out:
+    ldy hx_force
+    bne hx_do
+    cmp hx_cache,x
+    bne hx_do
+    rts
+hx_do:
+    sta hx_cache,x
     pha
     lsr
     lsr
@@ -277,6 +287,10 @@ pm_tacc:
 
 txt_color:
     .byte 0
+hx_force:
+    .byte 1
+hx_cache:
+    .fill 40, 0
 
 text_table:
     .word SCREEN+0*40+9
@@ -314,6 +328,14 @@ text_table:
     .word SCREEN+22*40+12
     .byte 7
     .text "PASS/S"
+    .byte 0
+    .word SCREEN+22*40+24   ; M2.4i: digits are written by pace_label (src/pace.asm)
+    .byte 7
+    .text "00 FPS"
+    .byte 0
+    .word SCREEN+22*40+31
+    .byte 7
+    .text "00 MHZ"
     .byte 0
     .word SCREEN+23*40+2
     .byte 1             ; HUD colours stay below 8: hires cells in multicolour mode

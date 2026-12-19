@@ -122,6 +122,37 @@
       "version": 2,
       "activeTargetId": "main",
       "compatibilityDefaults": [],
+      "machine": {
+        "version": 1,
+        "model": "c64u",
+        "cpu": {
+          "use": "optional",
+          "mhz": 6,
+          "badlines": "on",
+          "control": "turbo-registers",
+          "changesAtRunTime": true
+        },
+        "uci": {
+          "use": "unused",
+          "targets": [],
+          "irq": false
+        },
+        "palette": {
+          "use": "unused",
+          "asset": "firmware-default",
+          "initial": "apply"
+        },
+        "sids": {
+          "use": "unused",
+          "list": [
+            {
+              "address": "$D400",
+              "model": "8580",
+              "pan": 0
+            }
+          ]
+        }
+      },
       "targets": [
         {
           "id": "main",
@@ -349,10 +380,30 @@
       "metadata": {}
     },
     {
+      "fileId": "d0d5e397-8246-4f52-a0a5-c3e21c4ec4b7",
+      "path": "src/pace.asm",
+      "name": "pace.asm",
+      "storagePath": "src/pace.asm",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
       "fileId": "17e08c08-8bf1-4368-b059-6191e7243967",
       "path": "src/project.asm",
       "name": "project.asm",
       "storagePath": "src/project.asm",
+      "kind": "source",
+      "payloadKind": "text",
+      "metadataAuthority": "record",
+      "metadata": {}
+    },
+    {
+      "fileId": "63e32874-de1d-4c74-8d78-21774a9492a1",
+      "path": "src/sin16tab.inc",
+      "name": "sin16tab.inc",
+      "storagePath": "src/sin16tab.inc",
       "kind": "source",
       "payloadKind": "text",
       "metadataAuthority": "record",
@@ -419,7 +470,9 @@
     "a8bf030b-053e-4183-95ce-eb45b65699be",
     "c4171d80-f61f-47e0-9544-370405a9a272",
     "8df7c5df-ccc8-4071-9c45-48a95e7896fa",
+    "d0d5e397-8246-4f52-a0a5-c3e21c4ec4b7",
     "17e08c08-8bf1-4368-b059-6191e7243967",
+    "63e32874-de1d-4c74-8d78-21774a9492a1",
     "863aaf23-d0d5-4a47-b8fa-39d05828395a",
     "11e2be6d-a79e-4624-be96-489845e3fe4f",
     "1c2e1739-d1dc-4296-99f3-ef91edcf89ee",

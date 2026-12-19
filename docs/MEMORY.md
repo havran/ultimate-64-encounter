@@ -1,4 +1,4 @@
-# Memory layout (M2.4e, VIC bank 3)
+# Memory layout (M2.4i, VIC bank 3)
 
 All VIC data lives in VIC bank 3 (`$c000-$ffff`, `$dd00` bits 0-1 = `%00`), so the code can grow
 from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.asm`.
@@ -6,10 +6,11 @@ from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.as
 | Range | What | Notes |
 |---|---|---|
 | `$0400-$07ff` | free | was the HUD screen |
-| `$0801-$1fbf` | BASIC stub, code, variables | measured (X64 IDE build): PRG 6750 bytes, code ends at about `$1fbf` |
+| `$0801-$2f31` | BASIC stub, code, variables, data tail | measured (X64 IDE build): PRG 10033 bytes |
 | after the code | data tail (sin 320, hash 256, collision reciprocal 96+, `cullarc`) | loads last; `copy_tables` moves sin/hash/coll to `$5000` first thing at start |
-| `$2000-$3fff` | free, code room | 8256 bytes beyond `$1fbf`; the tail follows the code (it may load over `$4000+`, which is fine: it is only read by `copy_tables`, and must end below `$5000`) |
-| `$4000-$427f` | ring cache of the pillar cells, saved draw lists | `RING_PX/PZ`, `SV_L/R/HALF/COL` |
+| `$2f32-$3fff` | free, code room | 4302 bytes; the tail follows the code (it may load over `$4000+`, which is fine: it is only read by `copy_tables`, and must end below `$5000`) |
+| `$4000-$42ff` | ring cache of the pillar cells, saved draw lists (M2.4h: two slots per buffer, `$4200-$42ff`) | `RING_PX/PZ`, `SV_L/R/HALF/COL` |
+| `$4300-$431f` | M2.4h round 2: `MT_LIST` `$4300` (16 pillar indices whose top row `mirror_top` copies to the bottom half), `MR_LIST` `$4310` (16 indices mirrored as a rectangle by `mirror_new`) | `MT_LIST`, `MR_LIST` |
 | `$4400-$4fff` | reciprocal and half-width tables | `rcp_init` |
 | `$5000-$535f` | sin, hash, collision reciprocal | copied from the PRG tail |
 | `$5400-$b3ff` | per-heading product tables (24 KB) | `tb_init` |
@@ -20,7 +21,8 @@ from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.as
 | `$bb00-$bcbf` | pillar list `PL_RX $bb00`, `PL_RZ $bb40`, `PL_AX $bb80`, `PL_LX $bbc0`, `PL_AZ $bc00`, `PL_LZ $bc40`, `PL_CI $bc80` | was `$c700..` |
 | `$bd00-$bdff` | survivors `SV_DL $bd00`, `SV_DH $bd40`, `SV_LL $bd80`, `SV_LH $bdc0` | was `$c900..` |
 | `$be00-$becf` | combined-character pair cache (`CT_O $be00`, `CT_N $be40`, `CT_R $be80`), build buffer `CB_T $bec0` (+8: its flipped copy) | was `$ca00..` |
-| `$bed0-$bfff` | free (304 bytes) | |
+| `$bed0-$beff` | free (48 bytes) | |
+| `$bf00-$bfff` | `OA`: pixel union of every view character, indexed by code (M2.4f; static codes made in `gen_view_charset`, spare codes set when a combined character is built) | |
 | `$c000-$c3e7` | view screen A (`VIEW_A`) | rows 2-19 used; `$d018` high nibble 0 |
 | `$c400-$c7e7` | view screen B (`VIEW_B`) | `D018_B = D018_A xor $10` |
 | `$c800-$cbe7` | HUD screen (`SCREEN`) | `$d018 = $2c` |
@@ -30,13 +32,13 @@ from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.as
 | `$e800-$ef87` | `VCHARSET`: 241 generated characters | `$d018` charset bits 5 |
 | `$ef88-$eff7` | spare codes 241-247 (buffer A), 248-254 (buffer B): combined characters (flipped copies at `$e788-$e7f7`) | |
 | `$f000-$f7ff` | `CHARSET`: HUD charset (ROM copy) | `$d018` charset bits 6 |
-| `$f800-$fff9` | free (2042 bytes) | |
+| `$f800-$fbff` | M2.4g rotation tables: `RQ_LO $f800`, `RQ_HI $f900` (n^2/4 >> 4), `RD_LO $fa00`, `RD_HI $fb00` (x^2/4 >> 3, x signed byte) | `rot_init` (src/project.asm) |
+| `$fc00-$fff9` | free (1018 bytes) | |
 | `$fffa-$ffff` | our NMI / reset / IRQ vectors | nothing may write here |
 
 `$d018` values: `D018_HUD = $2c` (screen `$c800`, charset `$f000`), `D018_A = $0a` (screen `$c000`,
 charset `$e800`), `D018_B = $1a` (screen `$c400`), `D018_FLIP = $02` (xor: charset `$e800` <->
-`$e000`). The IRQ code in `src/irq.asm` is unchanged (same lines, same cycle counts): only these
-constants differ. Screen A <-> B stays a single `eor #$10`, the flip a single `eor #D018_FLIP`.
+`$e000`). Screen A <-> B stays a single `eor #$10`, the flip a single `eor #D018_FLIP`.
 
 The tables that were at `$c000-$cacf` moved down by exactly `$0c00`, so every page offset is
 unchanged (nothing in the code relies on page alignment beyond that).
@@ -49,3 +51,13 @@ Checks (measured, X64 IDE, PAL and NTSC; see `docs/PERFORMANCE.md`, section M2.4
 9 rows of both buffers, mirror rows, all 241 static characters and their flipped copies, the
 combined characters, self-test output, all byte for byte against `tools/view_ref.py` and
 `tools/pillar_map.py`.
+
+M2.4f zero page: `$b7` `P_U` (column groups drawn so far), `$b8` `P_OV` (overlap of the current pillar), `$bb` `G_I` (charset generator index into `OA`), `$bc` / `$be` `P_LF` / `P_RF` (edge cell already covered), `$d8/$d9` `P_BP` (pointer to the bottom row of the hidden buffer).
+
+M2.4g: zero page `$c0` `V_G` (rotation angle G), `$c1` `V_M`, `$c2/$c3` `V_TLL/V_TLH` (lateral term). The data tail grew by `src/sin16tab.inc` (640 bytes: `sin16_lo`, `sin16_hi`, 16-bit sine `round(127*256*sin)`, read only by `tb_init`, not copied). PRG 8309 bytes (measured, X64 IDE build, was 7285).
+
+M2.4h: zero page `$d0` `bv_head` (base heading of the cached pillar terms, `$ff` at start; src/project.asm). `$58-$5f` are shared by the scan scratch (`S_*`) and the redraw pointers (`RD_OO`, `RD_OC`, `RD_I`, `RD_K`, `RD_LC1`, `RD_IDX`, `RD_SLOT`, `RD_NO`; src/view.asm); they never live at the same time. `$4200-$42ff`: saved draw lists, four slots of 16 entries per array (`SV_L $4200`, `SV_R $4240`, `SV_HALF $4280`, `SV_COL $42c0`; slot = buffer * 2 + `sv_cur[buffer]`). `src/cullarc.inc` regenerated with `WIDEN = 3` (arc entries 2 longer, same size). PRG 8882 bytes (measured, X64 IDE build, was 8309).
+
+M2.4h round 2 (redraw): zero page `$5e` `RD_T`, `$69` `MT_N`, `$6a` `P_STOP` (column stop of the unrolled bodies `dca_jmp` / `dcb_jmp`), `$6b` `MR_N`; all inside `$58-$6b`, used only while `draw_pillars` / `mirror_*` run. Plain pillars write rows 1.. of every column into both screen halves (`dpr_go` / `dpr_b`), so only their top row goes through `mirror_top`; combined-character pillars are mirrored as rectangles. The clean build is 9228 bytes (measured, X64 IDE, was 8882 after round 1; end of the PRG $2c0d, data tail included), 0 errors, 0 warnings.
+
+M2.4i (frame rate option): no address changes and no zero page. New file `src/pace.asm` (code and about 30 bytes of variables: `pace`, `pace_full`, `fr_since`, `pass_go`, `cpu_mhz`, `turbo_on`, `tu_mhz`, `speed_req`, `keys_down`, `keys_now`, `kb_row`, and `joy_buf` (16 bytes, src/input.asm), `vec_hz`, `vec_hud`, `tu_*`); turbo IRQ handlers `irq_horizon_t` / `irq_hud_t` at the end of `src/irq.asm`. Registers written: `$d031` (turbo speed), `$dc02` / `$dc03` / `$dc00` (CIA 1 port directions and `$ff`, for the F1 / F3 scan). The clean build is 10033 bytes (measured, X64 IDE, was 9228), 0 errors, 0 warnings.
