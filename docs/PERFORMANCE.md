@@ -1330,3 +1330,124 @@ reached. "Open space 650 units" was not measured.
 Real Ultimate (turbo registers, the start-up delay, the `$d018` window at real turbo timing), badline timing
 off, the retry loop of `turbo_check` (the emulator reports the speed at once), a stock-mode full-rate walk, a
 C128.
+
+## M2.5 near limit (the view right next to a pillar)
+
+All numbers are **measured (X64 IDE)** for the C64 and **measured (Python)** for the checks in `tools/`, unless marked estimate.
+The real Ultimate was not touched.
+
+### What changed
+- **Near limit.** `NEAR_D` 5 -> 2: depths from 32 units are projected (before: 80). Depth 32..63.99 units is a new normalisation, n = 4
+  (D shifted left by 4 into 8192..16383). The half-width table of n = 4 cannot sit in the hw pages (`$48 + 2n` = `$50` is the sin
+  table), so it is at `HW4_LO $fc00` / `HW4_HI $fd00` (512 bytes of the 1018 that were free; `$fe00-$fff9` = 506 bytes stay free).
+  `rcp_init` fills it (one more shift of the same Q = 5R).
+- **Ranges that had to follow.** The rotation lookup RD is indexed by the signed byte lh + G (G <= 50), so lh (high byte of the lateral)
+  is clamped to +-77 (a visible n = 4 pillar reaches about +-78; the clamp error is negligible, below 1 px in the exact-geometry check).
+  A rotation that would carry n = 4 to n = 5 (depth below 32 units) rejects the pillar; the least depth at which any part is visible at
+  the collision distance is 41 units. The 16 bit c8 / hw / left8 / right8 need no change (n = 4 values are the same size as n = 3).
+  The clip and the lateral cull `(d>>1)+(d>>3)+5` are unchanged. The arc cull table (`src/cullarc.inc`) is regenerated with `D0 = 30`
+  in `tools/gen_cullarc.py` (rows 4-6 of both tables changed; mean arc fraction 0.378).
+- **Collision.** `PLAYER_R` 56 -> 40, so `COLL_R` 96 -> 80; `src/colltab.inc` is 80 entries (the table `collide_ref.py table` prints);
+  header text of `src/collide.asm` updated. The narrowest pair of pillars is 198.3 units apart: free width 38 units (was 6).
+- **HUD label.** NTSC full rate showed `60 FPS`; `fps_tens` in `src/pace.asm` now gives 50 (the pass rate is 50, the logic is 50 ticks).
+- **Size.** Clean build 10064 bytes (was 10033), 0 errors, 0 warnings (measured, X64 IDE).
+
+### Visibility check (tools/near_check.py, exact geometry)
+Random reachable states (position anywhere, any heading and fraction, both base offsets o = 0 and -1, centre distance from 78.5 units),
+the pillar's exact screen interval (billboard 80 units wide, 140 px per unit of lateral / depth, 160 px view) against what the C64 rule
+(`tools/view_ref.py` + the arc table) draws. A pillar counts as missing when at least 1 px of it is visible and it is not drawn.
+
+| Rule | States | Visible >= 1 px | Missing >= 1 px | 0.5..1 px | < 0.5 px |
+|---|---|---|---|---|---|
+| new (NEAR_D 2, new arcs), 6 runs of 3.2 M, seeds 2, 11-14, 31 | 19 200 000 | about 1.358 M per run | **0** | 23-32 per run | 1225-1272 per run |
+| old (NEAR_D 5, old arcs), the states of new seed 11 | 3 200 000 | 1 357 731 | 299 177 (22 %) | 1618 | 2806 |
+| old rule, states reachable with the old COLL_R 96 (centre distance >= 94.6) | 3 200 000 | 1 323 144 | 114 045 (8.6 %) | 1444 | 2620 |
+
+- The pillars below 1 px missing are screen-edge roundings only (the visible part is less than a column at x = 0 or 159).
+- Smallest depth with a visible part: 41.0 units (exact), smallest depth drawn 40.9. The old limit drew from 78.6 / 78.7 units.
+- Largest near edge error: 2 px against the exact geometry (5-13 states per 3.2 M above 1 px, none above 2 px); 1 px against the
+  127/128-scaled geometry of the C64 world.
+- Draw order: **not tested by a script.** Argument only: pillar centres are at least 198 units apart and a pillar is 80 units wide, so two
+  pillars whose depth keys differ by less than one step (16 units) cannot overlap on the screen; the sort by key is the correct painter
+  order. Two near pillars (state 1 below) were drawn byte for byte as the Python model.
+
+### Edges up close (tools/jitter_check.py, true depth classes)
+Per tick, integer edge change against the continuous change, same sampling as before (heading step 1, heading fractions 0, 37, 90, 140,
+200, 255, `JITTER_OFFSET` 0 and -1). The ticks are now split by the true depth of both samples: far = both >= 80 units (the range of
+M2.4), near = 45..80, n100 = 45..100.
+
+| Case | Depth class | Max step error (px/tick) | Reversals |
+|---|---|---|---|
+| walk, offset 0 | far | 1.32 (code before M2.5: 1.32, identical) | 0 |
+| walk, offset -1 | far | 1.34 (code before M2.5: 1.34, identical) | 0 |
+| walk, offset 0 / -1 | near 45..80 | 1.30 / 1.29 | 0 |
+| walk, offset 0 / -1 | 45..100 | 1.30 / 1.29 | 0 |
+| turn (1488 states x 2 directions), distance 120..1100 | far | 1.42 (code before M2.5: 1.42) | 0, stall 0 % |
+| turn, same states | near 45..80 | 1.31 | 0, stall 0 % |
+| turn "nturn" (2992 states x 2, pillar 78..140 units away), ticks 45..100 | 45..100 | 1.57 | 0, stall 0 % |
+
+The far numbers equal the numbers before M2.5 (the maths below 80 units is not used there). Ticks with a true depth below 45 units (a
+pillar seen from the side at the collision distance; 608 ticks in 2992 states) reach 1.83 px/tick, also with 0 reversals; they are
+not part of the claim.
+
+### Collision (tools/collide_ref.py, copy of src/collide.asm and src/world.asm)
+`tick()` now uses the interpolated sin / cos of `src/world.asm` (it used the integer heading before).
+- `selftest`: one push leaves 79.56 units at least (COLL_R 80); the passes of `collide` do the rest.
+- `walks 640 6000` (random joystick walks, 3 864 984 ticks): smallest true distance to a pillar centre 78.72, 0 ticks ended inside
+  COLL_R - 1.5 (the old tolerance).
+- `stuck 256 5` (65 536 runs: 256 positions x 256 headings, up held 120 ticks): 351 head-on stops (moved < 300 units; by design the
+  player stops head-on and can turn away), 0 stuck (a stop counts as stuck only when turning 8 ticks and going up 120 ticks does not
+  move it 300 units either). Smallest distance 78.64.
+- `gaps`: 15 pillar pairs closer than 220 units, the narrowest 198.3, 208.0, 208.8 ...; 178 walks through the narrowest 40 pairs,
+  178 passed, 0 failed.
+- **C64 = collide_ref**: two 640 tick walks, PAL, X64 IDE (hook in `joy_tick`: up + right 40 ticks, up + left 40 ticks, 8 times; both
+  walks touch pillars). The end position and fraction are equal in every byte.
+  Walk A from `PX_F..PZ_H, HEAD_F, heading` = `9e 53 65 3d ff 80 00 10`: C64 and Python both `fe b3 6f a5 15 8b 00` (104 contact ticks in
+  Python). Walk B from `91 5a 77 f7 ac 65 a0 70`: both `b1 f1 77 0f 53 56 a0` (54 contact ticks). Hook removed afterwards.
+
+### C64 against tools/view_ref.py (draw list, 9 top rows of buffers A and B, combined characters)
+Memory read through the IDE while paused and compared byte for byte. All PASS.
+
+| # | Machine | State | Pillars | Depth keys | Notes |
+|---|---|---|---|---|---|
+| 1 | PAL | head-on, centre distance 82 | 2 | 5 and below | 2 near pillars |
+| 2 | PAL | n = 4, HEAD_F $80 | 5 | 3 | n = 4 with a non-zero fraction |
+| 3 | PAL | HEAD_F $c0 | 4 | 4 | |
+| 4 | PAL | HEAD_F $30 | 6 | 3 | 2 combined characters in each buffer |
+| 5 | NTSC | | 3 | 4 | 2 combined characters |
+| 6 | NTSC | HEAD_F $a0 | 7 | 4 | 5 combined characters |
+| 7 | PAL | distance 100, bearing 60 degrees, heading $44, HEAD_F $ff | 4 | 68, 52, 34, 22 | aimed at the lh clamp; no combined characters |
+
+States 2-6 have a pillar below 80 units (5 states; 2 NTSC); states 2 and 4 are n = 4 with a non-zero fraction. The mirror rows were
+compared for state 4 only (buffer A, 256 bytes, rows 11-17, equal to the reversed top rows). Whether the lh clamp was actually reached in
+state 7 is not known.
+
+### Capture series (frame_capture, PAL and NTSC)
+From a head-on position 82 units from a pillar (it fills x 12..148) turning right step by step, heading $10, $1A, $22, $2A, $33, $38 (PAL):
+the pillar's right edge slides left monotonically (about 115, 61, 19 px) and is gone at $38; it never vanishes while a part is on screen;
+turning back to $33 gives the same picture. NTSC at heading $1E, $2C, $38 shows the same. The HUD reads `50 FPS` in PAL and NTSC.
+
+### Speed (60 s S-curve walk, hook in `joy_tick`: 128 ticks up+left, 128 ticks up+right, from the start position)
+Windows are the HUD windows (PASS/S, 50 ticks); the first window of a run is cut short by the script start and is dropped. Frames per
+pass come from the class-0 histogram of the frame meter (`$ba80`).
+
+| Machine | Rate | Windows | Min | Mean | Passes (frames per pass) |
+|---|---|---|---|---|---|
+| PAL 6 MHz | full | 62 | 50 | 50.0 | 3138 x 1 frame |
+| PAL 1 MHz | half | 63 | 25 | 25.0 | 1550 x 2 frames |
+| NTSC 6 MHz | full | 62 | 50 | 50.0 | 2477 x 1 frame, 619 x 2 frames (the pass after a tick-less frame) |
+| NTSC 1 MHz | half | 61 | 25 | 29.8 | 1836 x 2 frames, 23 x 3 frames (57 windows at 30, 4 below) |
+
+Before M2.5 (PAL 1 MHz half): min 23, 58 of 60 windows at 25. A first PAL half run had 64 windows at 25 and then 6 windows at 50; the
+cause is not known (it ended with my wait and the pause), the repeat above has none.
+
+Walk that keeps sliding along a pillar (PAL 1 MHz half; state `9e 53 65 3d ff 80 00 10`, a pillar about 82 units ahead; up + right 40
+ticks, up + left 40 ticks, repeated, the collision slides along it): 63 windows, min 18, mean 24.6, 57 windows at 25 and 6 below (24, 22,
+23, 20, 18, 18); 1524 passes of 2 frames and 51 of 3 frames (2.03 frames per pass). Turning in place beside the same pillar (40 ticks
+right, 40 ticks left): PAL 1 MHz half every window 25, NTSC 1 MHz half every window 30.
+
+### Not done or not checked
+- The real Ultimate (the user's machine).
+- The sliding walk at 6 MHz full rate, and the sliding walk on NTSC (not measured).
+- Mirror rows for states other than 4; the lh clamp path was not shown to be reached on the C64.
+- The draw order by script (argument only).

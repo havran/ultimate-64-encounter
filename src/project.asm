@@ -69,14 +69,25 @@
 ; t = max(dh, 0). The fine parts and the player's position move depth and lateral by at
 ; most about 18 high byte steps, so no pillar that can be seen from inside the cell is
 ; dropped (checked against tools/view_ref.py over random states, no misses).
-; Culling in the pass: depth must be >= 0 and its high byte d = 5..127 (80 to 2032 units,
-; the same thresholds as before); |lateral high byte| <= (d>>1) + (d>>3) + 5 (a negative
-; high byte is tested as its complement; only pillars the clip below removes anyway are
-; dropped, M2.4b used d + 4).
+; Culling in the pass: depth must be >= 0 and its high byte d = NEAR_D..127 (M2.5: 2..127 =
+; 32 to 2032 units; before M2.5 it was 5..127 = 80 units); |lateral high byte| <= (d>>1) +
+; (d>>3) + 5 (a negative high byte is tested as its complement; only pillars the clip below
+; removes anyway are dropped, M2.4b used d + 4).
+; M2.5 near limit: a pillar (80 units wide, centre at least 78.7 units from the player, collision
+; radius COLL_R 80) can still show a part from a depth of 41 units, so every depth from 32
+; units is projected. Depth 32..63.99 units needs one more normalisation step: n = 4 (D in
+; 8192..16383 after a left shift by 4). Its half-width table hw[4] does not fit the hw pages
+; ($48 + 2n would be $50 = the sin table): HW4_LO $fc00 / HW4_HI $fd00 (rcp_init). Limits kept
+; inside the range: lh (the lateral high byte used for the RD lookup) is clamped to +-77 (a
+; visible n = 4 pillar reaches about +-78, RD is indexed by lh + G with G <= 50 inside a signed
+; byte), and a rotation that would push n = 4 up to n = 5 (depth below 32 units, never visible
+; at the collision distance) rejects the pillar. The cull arc (src/cullarc.inc) is made with
+; D0 = 30 units (tools/gen_cullarc.py). Checked by tools/near_check.py: 0 pillars missing with
+; 1 px or more visible in 19.2 million random reachable states (docs/PERFORMANCE.md, M2.5).
 ; Projection (no division), screen x in multicolour pixels (160 x 72 per half, 4
 ; pixels a column, 8 pixel rows a row), 140 pixels per unit of lateral/depth (FOV 60
 ; degrees over 160 pixels):
-;   D and the lateral L are shifted together by n bits (n = -1, 0..3) so that D is in
+;   D and the lateral L are shifted together by n bits (n = -1, 0..4) so that D is in
 ;   8192..16383. i = the 8 bits of D below the leading one (the index, 0..255);
 ;   R = rcp[i] = round(2^19 * 140 / D_centre(i)) (14 bits, rcp_init).
 ;   c8 = (|L| * R) >> 16 is the pillar centre offset in 1/8 pixel: with |L| = LH:LL and
@@ -110,7 +121,7 @@
 VIEW_RADIUS = 4         ; cells scanned around the player (R <= 4: d fits a byte)
 MAX_DRAW = 16
 MAX_PILLARS = 64
-NEAR_D = 5              ; 80 units
+NEAR_D = 2              ; M2.5: 32 units (was 5 = 80); depth 32..63 units is normalisation n = 4
 COLOR_NEAR_D = 25       ; d < 25 (400 units): black
 COLOR_MID_D = 50        ; d < 50 (800 units): grey 12, beyond: grey 11
 CULL_K = 38             ; coarse cull margin (see header)
@@ -154,6 +165,8 @@ RCP_HI = $4500
 HW_BASE = $4000         ; half-width tables hw[n][i], 16 bit, pages $4600-$4fff:
                         ; n = -1: lo $4600 hi $4700, 0: $4800/$4900, 1: $4a00/$4b00,
                         ; 2: $4c00/$4d00, 3: $4e00/$4f00 (low page = $48 + 2n)
+HW4_LO = $fc00         ; M2.5: hw[4] (depth 32..63 units); the formula page = $48 + 2n would give $50
+HW4_HI = $fd00         ; (the sin table), so n = 4 has its own pages in the free RAM at $fc00
 V_HLP = $80             ; 2 bytes, pointer to the low-byte page of hw[n] (low byte 0)
 V_HHP = $82             ; 2 bytes, pointer to the high-byte page
 V_IDX = $84             ; reciprocal index of the pillar being projected
@@ -678,12 +691,18 @@ ri_st:
     lda V_QH
     adc V_RCH
     sta V_QH
-    ldx #6
+    ldx #5
 ri_q6:
     lsr V_QH
     ror V_QL
     dex
     bne ri_q6
+    lda V_QL
+    sta HW4_LO,y        ; n = 4 (M2.5): Q >> 5
+    lda V_QH
+    sta HW4_HI,y
+    lsr V_QH
+    ror V_QL
     lda V_QL
     sta HW_BASE+$e00,y  ; n = 3
     lda V_QH
@@ -1375,11 +1394,22 @@ bpj_rot:
     lda RQ_HI,y
     sbc RQ_HI,x
     sta V_TLH
-    lda V_ACCH          ; TD = L * d = RD[lh + G] - RD[lh - G], lh = high byte of L (signed)
+    lda V_ACCH          ; TD = L * d = RD[lh + G] - RD[lh - G], lh = high byte of L (signed),
+    clc                 ; M2.5: clamped to -77..77 so that lh + G (G <= 50) fits a signed byte
+    adc #77             ; (n = 4: a visible pillar can have lh up to 78)
+    cmp #155
+    lda V_ACCH          ; (keeps the carry of the cmp)
+    bcc bpj_lh
+    lda #77
+    ldx V_ACCH
+    bpl bpj_lh
+    lda #256-77
+bpj_lh:
+    sta V_T
     clc
     adc V_G
     tay
-    lda V_ACCH
+    lda V_T
     sec
     sbc V_G
     tax
@@ -1409,7 +1439,13 @@ bpj_rot:
     bcs bpj_rr
     cmp #32
     bcs bpj_rd
-    asl V_DL            ; below 8192: one shift left, n + 1
+    lda V_N             ; below 8192: one shift left, n + 1. M2.5: from n = 4 that would be n = 5, depth
+    cmp #4              ; below 32 units: no visible pillar (the player stays 78 units from a centre)
+    bne bpj_sl
+    clc
+    rts
+bpj_sl:
+    asl V_DL
     rol V_DH
     asl V_ACCL
     rol V_ACCH
@@ -1511,6 +1547,10 @@ bpj_cp:
     asl                 ; low-byte page = $48 + 2n, high-byte page the next one
     clc
     adc #$48
+    cmp #$50            ; M2.5: n = 4 (page $50 = the sin table): pages $fc / $fd
+    bcc bpj_hp
+    lda #>HW4_LO
+bpj_hp:
     sta V_HLP+1
     clc
     adc #1

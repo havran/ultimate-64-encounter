@@ -53,7 +53,7 @@ START_POS = START_CELL * 256 + 128
 ; a permutation: exactly 104 of 256 values qualify). Whole world, computed
 ; with the same hash in Python: 1 pillar per 4.9 cells; nearest-neighbour
 ; distance median 349 units (262 before, with 73 and no checkerboard), minimum
-; 198. The player needs a centre distance above 2 * COLL_R = 192 to pass
+; 198. The player needs a centre distance above 2 * COLL_R = 160 to pass
 ; between two pillars (src/collide.asm), so every gap is passable.
 PILLAR_DENSITY = 104
 

@@ -3,10 +3,15 @@
 ; Model: the player is a circle of radius PLAYER_R, a pillar a circle of radius
 ; PILLAR_R = 40 (the view draws pillars 80 units wide), centre at
 ; cell * 256 + PA_PX / PA_PZ. They overlap when the centre distance is below
-; COLL_R = PLAYER_R + PILLAR_R. PLAYER_R = 56 (so COLL_R = 96) is a tuning
-; value: the view culls pillars nearer than NEAR_D = 5 steps (the depth sum
-; is floor(distance/16) * 127 >> 7), so a contact distance of 96 or more
-; keeps a pillar we bump into head-on on screen.
+; COLL_R = PLAYER_R + PILLAR_R. PLAYER_R = 40 (COLL_R = 80) since M2.5; it was
+; 56 (COLL_R = 96) while the view dropped every pillar whose centre depth was
+; below NEAR_D = 5 steps (80 units), so the contact distance had to stay above
+; that. Since M2.5 the view keeps a pillar down to a depth of NEAR_D = 2 steps (32
+; units, src/project.asm) and the smallest depth at which any part of a pillar
+; is still on screen is about 41 units at the distance the collision leaves
+; (smallest 78.7, tools/collide_ref.py walks), so the radius is free; 40 lets
+; the player pass the narrowest gaps (198 units between two centres) with 38
+; units to spare (6 before) and go up to a pillar that fills 140 of 160 pixels.
 ;
 ; Response (called by update_player after each movement step): push the player
 ; out along the line pillar centre -> player, to the contact distance. That
@@ -24,7 +29,7 @@
 ;      Unit direction u = dx * coll_recip[d] >> 6 (64 = 1.0, recip = 4096/d),
 ;      push = u * e / 64 rounded away from zero, added to the integer position.
 ;   4. One push can leave a position just inside (after one push the distance
-;      is above 94.6 for every case, see "selftest" in collide_ref.py), so the
+;      is above 79.5 for every case, see "selftest" in collide_ref.py), so the
 ;      scan repeats (COLL_PASSES = 4) until a pass finds no overlap. If the
 ;      last pass still pushed, or d < COLL_MIN_D (a push of 6.5 units per tick
 ;      cannot get there from a free position; only two pillars squeezing the
@@ -37,7 +42,7 @@
 ; Zero page ($28-$46, free): C_* scratch, OLD_PX_F (6 bytes, the position
 ; before the move, saved by update_player), COLL_FLASH.
 
-PLAYER_R = 56
+PLAYER_R = 40
 PILLAR_R = 40
 COLL_R = PLAYER_R + PILLAR_R
 COLL_R2 = COLL_R * COLL_R

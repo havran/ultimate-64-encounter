@@ -21,7 +21,11 @@ continuous value itself moved by REV_MIN (0.5 px) or more that tick. The half he
 while it is below the 72 row cap.
 
 Usage:
-  python -I tools/jitter_check.py [old|head|new] [heading_step] [walk|turn] [turn states]
+  python -I tools/jitter_check.py [old|head|new] [heading_step] [walk|turn|nturn] [turn states]
+JITTER_BAND="lo,hi" limits the turn mode to ticks of that true depth (units).
+"nturn" (M2.5) = turn mode with the pillar 78..140 units away, counting only ticks with a true depth of
+45..100 units (the near view). In walk mode the ticks are split by true depth: far (>= 80, as before
+M2.5), near (45..80) and n100 (45..100).
 "old" = the maths before M2.4b (dx, dz cut to 16 unit steps, tables by depth step, position
 fraction ignored), "head" = the maths of M2.4f (integer heading only, 8 bit sine tables: runs
 tools/view_ref.py with VIEWREF_OLD=1), "new" = tools/view_ref.py as it is now (M2.4g: heading
@@ -190,10 +194,32 @@ def walk(which, heading, lat, direction, hf=0, ref="tab"):
     return out
 
 
+def _new_w():
+    return {"edge_rev": 0, "edge_rev_n": 0, "edge_step": 0.0, "w_step": 0.0, "h_step": 0.0,
+            "w_rev": 0, "ticks": 0}
+
+
+# M2.5: the ticks are split by the TRUE depth (units, continuous value 11200 / width) of both
+# samples: "far" = both >= 80 (the range of M2.4, comparable with the earlier numbers), "near" =
+# both in 45..80 (new in M2.5), "n100" = both in 45..100 (the band the task names).
+CLASSES = ("far", "near", "n100")
+
+
+def _classes(da, db):
+    lo, hi = min(da, db), max(da, db)
+    out = []
+    if lo >= 80:
+        out.append("far")
+    if lo >= 45 and hi < 80:
+        out.append("near")
+    if lo >= 45 and hi < 100:
+        out.append("n100")
+    return out
+
+
 def analyse(which, step, hfs, ref, part, parts):
-    w = {"edge_rev": 0, "edge_rev_n": 0, "edge_step": 0.0, "w_step": 0.0, "h_step": 0.0,
-         "w_rev": 0, "ticks": 0}
-    where = {}
+    ws = {c: _new_w() for c in CLASSES}
+    wheres = {c: {} for c in CLASSES}
     for h in range(part * step, 256, step * parts):
         for hf in hfs:
             for lat in LATS:
@@ -201,6 +227,17 @@ def analyse(which, step, hfs, ref, part, parts):
                     seq = walk(which, h, lat, direction, hf, ref)
                     for i in range(1, len(seq)):
                         a, b = seq[i - 1], seq[i]
+                        for cl in _classes(11200.0 / a[5], 11200.0 / b[5]):
+                            _tick(ws[cl], wheres[cl], a, b, h, hf, lat, direction, i)
+    return ws, wheres
+
+
+def _tick(w, where, a, b, h, hf, lat, direction, i):
+    if True:
+        if True:
+            if True:
+                if True:
+                    if True:
                         w["ticks"] += 1
                         for e, ia, ib, ta, tb in (("L", a[0], b[0], a[3], b[3]),
                                                   ("R", a[1], b[1], a[4], b[4])):
@@ -246,7 +283,7 @@ def merge_walk(rs):
 
 
 # ---- turning ----
-def turn_run(which, seed, n_states, ticks=130):
+def turn_run(which, seed, n_states, ticks=130, dist_lo=120.0, dist_hi=1100.0, band=None):
     """Stand and turn right and left; per state one pillar at a random place."""
     rnd = random.Random(seed)
     st = {"ticks": 0, "err_max": 0.0, "err_sum": 0.0, "rev_n": 0, "rev_max": 0, "stall_n": 0,
@@ -255,7 +292,7 @@ def turn_run(which, seed, n_states, ticks=130):
     for _ in range(n_states):
         px = rnd.randrange(0x80 * 256, 0x81 * 256) * 256 + rnd.randrange(256)   # 24 bit, cell 128
         pz = rnd.randrange(0x80 * 256, 0x81 * 256) * 256 + rnd.randrange(256)
-        dist, ang = rnd.uniform(120, 1100), rnd.uniform(0, 2 * math.pi)
+        dist, ang = rnd.uniform(dist_lo, dist_hi), rnd.uniform(0, 2 * math.pi)
         cxx = int(px / 256.0 + dist * math.sin(ang)) >> 8
         czz = int(pz / 256.0 + dist * math.cos(ang)) >> 8
         hx, hz = cxx * 256 + PPX, czz * 256 + PPZ    # view_ref puts the pillar at (PPX, PPZ)
@@ -294,6 +331,13 @@ def turn_run(which, seed, n_states, ticks=130):
                         if not (-8 <= ia <= 167 and -8 <= ib <= 167):
                             prev_di.pop(e, None)
                             continue
+                        if band is not None:
+                            # true depth of the pillar from its continuous width (both samples)
+                            wa, wb = prev[3] - prev[2], cur[3] - cur[2]
+                            if wa <= 0 or wb <= 0 or not (band[0] <= 11200.0 / wa < band[1]
+                                                          and band[0] <= 11200.0 / wb < band[1]):
+                                prev_di.pop(e, None)
+                                continue
                         di, dt = ib - ia, tb - ta
                         st["ticks"] += 1
                         err = abs(di - dt)
@@ -361,10 +405,15 @@ if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "walk"
     nstate = int(sys.argv[4]) if len(sys.argv) > 4 else 4000
     nproc = os.cpu_count() or 4
-    if mode == "turn":
+    if mode in ("turn", "nturn"):
         per = nstate // nproc
+        # nturn (M2.5): the pillar 78..140 units away, only ticks with a true depth of 45..100 units
+        extra = (130, 78.0, 140.0, (45.0, 100.0)) if mode == "nturn" else ()
+        if mode == "turn" and os.environ.get("JITTER_BAND"):    # e.g. "80,1e9": only ticks of that true depth
+            lo, hi = os.environ["JITTER_BAND"].split(",")
+            extra = (130, 120.0, 1100.0, (float(lo), float(hi)))
         with Pool(nproc) as pool:
-            rs = pool.map(_turn_part, [(which, 1000 + i, per) for i in range(nproc)])
+            rs = pool.map(_turn_part, [(which, 1000 + i, per) + extra for i in range(nproc)])
         st, wh = merge_turn(rs)
         print("model", which, "turn, states", per * nproc, "x 2 directions, edge steps measured", st["ticks"])
         print("  edge step error vs continuous (px/tick): max %.2f at %s, mean %.3f"
@@ -385,13 +434,14 @@ if __name__ == "__main__":
         for ref, hfs in runs:
             with Pool(nproc) as pool:
                 rs = pool.map(_walk_part, [(which, step, hfs, ref, i, nproc) for i in range(nproc)])
-            w, where = merge_walk(rs)
-            print("model", which, "reference", ref, "heading fractions", hfs, "heading step", step,
-                  "ticks measured", w["ticks"])
-            print("  edge step error (px/tick, integer change vs continuous change): max %.2f at %s"
-                  % (w["edge_step"], where.get("edge_step")))
-            print("  edge reversals: %d ticks, largest backward move %d px at %s"
-                  % (w["edge_rev_n"], w["edge_rev"], where.get("edge_rev")))
-            print("  width step error max %.2f at %s, width reversals %d"
-                  % (w["w_step"], where.get("w_step"), w["w_rev"]))
-            print("  half height step error max %.2f at %s" % (w["h_step"], where.get("h_step")))
+            for cl in CLASSES:
+                w, where = merge_walk([(pw[cl], pwh[cl]) for pw, pwh in rs])
+                print("model", which, "reference", ref, "heading fractions", hfs, "heading step", step,
+                      "depth class", cl, "ticks measured", w["ticks"])
+                print("  edge step error (px/tick, integer change vs continuous change): max %.2f at %s"
+                      % (w["edge_step"], where.get("edge_step")))
+                print("  edge reversals: %d ticks, largest backward move %d px at %s"
+                      % (w["edge_rev_n"], w["edge_rev"], where.get("edge_rev")))
+                print("  width step error max %.2f at %s, width reversals %d"
+                      % (w["w_step"], where.get("w_step"), w["w_rev"]))
+                print("  half height step error max %.2f at %s" % (w["h_step"], where.get("h_step")))

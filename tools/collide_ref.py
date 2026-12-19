@@ -9,15 +9,22 @@ Usage:
       Prints the position/heading after every group and a final line.
   python -I tools/collide_ref.py table      prints src/colltab.inc
   python -I tools/collide_ref.py selftest   exhaustive check of the push-out
+  python -I tools/collide_ref.py walks [n_walks [ticks [seed]]]   random walks (M2.5): the smallest true
+      distance to a pillar centre at the end of any tick, ticks that ended inside COLL_R - 1.5
+  python -I tools/collide_ref.py stuck [n_positions [seed]]   from random free positions near pillars, up
+      held 120 ticks at every heading: the walk must get away (M2.5: nobody is stuck)
+  python -I tools/collide_ref.py gaps       walks through the narrowest gaps between two pillars
 """
+import math
 import os
+import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import view_ref as V  # tables, pillar_at
 
 # keep in sync with src/collide.asm / src/world.asm
-PLAYER_R = 56
+PLAYER_R = 40
 PILLAR_R = 40
 COLL_R = PLAYER_R + PILLAR_R
 COLL_R2 = COLL_R * COLL_R
@@ -140,8 +147,12 @@ class Player:
                 self.heading = (self.heading + 1) & 255
         speed = MOVE_SPEED if joy_up else (-BACK_SPEED if joy_down else 0)
         if speed:
-            self.px = (self.px + V.SIN[self.heading] * speed) & 0xFFFFFF
-            self.pz = (self.pz + V.SIN[self.heading + 64] * speed) & 0xFFFFFF
+            # M2.4g: the direction follows heading + head_f / 256 (src/world.asm up_isin / up_icos)
+            h, n, f = self.heading, (self.heading + 1) & 255, self.head_f
+            sn = V.SIN[h] + (((V.SIN[n] - V.SIN[h]) * f) >> 8)
+            cs = V.SIN[h + 64] + (((V.SIN[n + 64] - V.SIN[h + 64]) * f) >> 8)
+            self.px = (self.px + sn * speed) & 0xFFFFFF
+            self.pz = (self.pz + cs * speed) & 0xFFFFFF
             self.collide()
 
     def __str__(self):
@@ -183,6 +194,191 @@ def selftest():
           % (bad, worst ** 0.5, COLL_R))
 
 
+
+
+# ---- M2.5 checks ----
+def pillar_centres(cx0, cz0, r):
+    """True centres (units) of the pillars in the cells within r of (cx0, cz0)."""
+    out = []
+    for cz in range(cz0 - r, cz0 + r + 1):
+        for cx in range(cx0 - r, cx0 + r + 1):
+            p = V.pillar_at(cx & 255, cz & 255)
+            if p is not None:
+                out.append((cx * 256 + p[0], cz * 256 + p[1]))
+    return out
+
+
+def min_dist(pl, cache):
+    """Smallest true distance (float, fraction included) from the player to a pillar centre."""
+    px, pz = pl.px / 256.0, pl.pz / 256.0
+    key = (int(px) >> 8, int(pz) >> 8)
+    if key not in cache:
+        cache[key] = pillar_centres(key[0], key[1], 2)
+    best = 1e9
+    for (qx, qz) in cache[key]:
+        best = min(best, ((px - qx) ** 2 + (pz - qz) ** 2) ** 0.5)
+    return best
+
+
+def free_start(rnd, cache, far=COLL_R + 4):
+    while True:
+        pl = Player(0, 0, rnd.randrange(256))
+        pl.px = rnd.randrange(60 * 65536, 200 * 65536)
+        pl.pz = rnd.randrange(60 * 65536, 200 * 65536)
+        pl.head_f = rnd.randrange(256)
+        if min_dist(pl, cache) >= far:
+            return pl
+
+
+def walk_part(args):
+    n_walks, ticks, seed = args
+    rnd = random.Random(seed)
+    cache = {}
+    worst, bad, total = 1e9, 0, 0
+    keysets = ["U", "U", "UL", "UR", "D", "L", "R", "-", "UL", "UR"]
+    for _ in range(n_walks):
+        pl = free_start(rnd, cache)
+        t = 0
+        while t < ticks:
+            k = rnd.choice(keysets)
+            for _ in range(rnd.randint(10, 120)):
+                pl.tick("U" in k, "D" in k, "L" in k, "R" in k)
+                t += 1
+                total += 1
+                d = min_dist(pl, cache)
+                worst = min(worst, d)
+                if d < COLL_R - 1.5:
+                    bad += 1
+    return worst, bad, total
+
+
+def _run_up(start, h, hf, pre, cache):
+    """Player at `start` (24 bit positions), heading h: `pre` = keys held first for 8 ticks (turn away),
+    then up for 120 ticks. Returns (distance moved in units, smallest distance to a pillar centre)."""
+    q = Player(0, 0, h)
+    q.px, q.pz = start
+    q.head_f = hf
+    worst = 1e9
+    s0 = (q.px, q.pz)
+    for k in range(8 if pre else 0):
+        q.tick(False, False, pre == "L", pre == "R")
+    s1 = (q.px, q.pz)
+    for _ in range(120):
+        q.tick(True, False, False, False)
+        worst = min(worst, min_dist(q, cache))
+    moved = (((q.px - s1[0]) / 256.0) ** 2 + ((q.pz - s1[1]) / 256.0) ** 2) ** 0.5
+    return moved, worst
+
+
+def stuck_part(args):
+    """Up held 120 ticks from a free position 80..130 units from a pillar, every heading. A run that moves
+    less than 300 units is a head-on stop (designed, src/collide.asm); it counts as STUCK only when turning
+    left or right for 8 ticks (about 6 steps) first does not get away either."""
+    n_pos, seed = args
+    rnd = random.Random(seed)
+    cache = {}
+    headon, stuck, runs, worst = 0, 0, 0, 1e9
+    first = None
+    for _ in range(n_pos):
+        while True:
+            pl = free_start(rnd, cache)
+            if min_dist(pl, cache) < 130:
+                break
+        start = (pl.px, pl.pz)
+        for h in range(256):
+            moved, w = _run_up(start, h, 0, None, cache)
+            worst = min(worst, w)
+            runs += 1
+            if moved < 300:
+                headon += 1
+                esc = [_run_up(start, h, 0, k, cache) for k in ("L", "R")]
+                if all(e[0] < 300 for e in esc):
+                    stuck += 1
+                    if first is None:
+                        first = (start, h)
+    return headon, stuck, runs, worst, first
+
+
+def gaps():
+    """The pairs of pillars closer than 2 * COLL_R + 60 (the whole 256 x 256 cell world): the player
+    starts 350 units before the midpoint on the perpendicular of the line between the two (and
+    20 units to either side), heading = the perpendicular rounded to a step, and walks forward."""
+    cache = {}
+    world = {}
+    for cz in range(256):
+        for cx in range(256):
+            p = V.pillar_at(cx, cz)
+            if p is not None:
+                world[(cx, cz)] = (cx * 256 + p[0], cz * 256 + p[1])
+    pairs = []
+    for (cx, cz), a in world.items():
+        for dz in range(0, 3):
+            for dx in range(-2, 3):
+                if dz == 0 and dx <= 0:
+                    continue
+                b = world.get(((cx + dx) & 255, (cz + dz) & 255))
+                if b is None:
+                    continue
+                bx, bz = (b[0] - a[0] + 32768) % 65536 - 32768, (b[1] - a[1] + 32768) % 65536 - 32768
+                d = (bx * bx + bz * bz) ** 0.5
+                if d < 2 * COLL_R + 60:
+                    pairs.append((d, a, (a[0] + bx, a[1] + bz)))
+    pairs.sort()
+    print("pairs closer than %d: %d, the narrowest distances: %s"
+          % (2 * COLL_R + 60, len(pairs), [round(p[0], 1) for p in pairs[:8]]))
+    ok = fail = 0
+    for d, a, b in pairs[:40]:
+        mx, mz = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+        ux, uz = (b[0] - a[0]) / d, (b[1] - a[1]) / d      # along the pair
+        for sign in (1, -1):
+            nx, nz = -uz * sign, ux * sign                  # the perpendicular: walking direction
+            hd = (math.atan2(nx, nz) * 256 / (2 * math.pi)) % 256
+            for off in (-1, 0, 1):                          # sideways start offset, 20 units each
+                for hf in (0, 128):
+                    pl = Player(0, 0, int(hd + 0.5) & 255)
+                    pl.head_f = hf
+                    sx = mx - nx * 350 + (-nz * 20 * off)
+                    sz = mz - nz * 350 + (nx * 20 * off)
+                    pl.px, pl.pz = int(sx * 256), int(sz * 256)
+                    if min_dist(pl, cache) < COLL_R:
+                        continue
+                    for _ in range(140):
+                        pl.tick(True, False, False, False)
+                    along = (pl.px / 256.0 - mx) * nx + (pl.pz / 256.0 - mz) * nz
+                    if along > 100:
+                        ok += 1
+                    else:
+                        fail += 1
+    print("walks through the narrowest gaps: %d passed (ended 100+ units beyond the pair), %d did not" % (ok, fail))
+
+
+def _main2(cmd):
+    from multiprocessing import Pool
+    n = os.cpu_count() or 4
+    if cmd == "walks":
+        nw = int(sys.argv[2]) if len(sys.argv) > 2 else 64
+        tk = int(sys.argv[3]) if len(sys.argv) > 3 else 6000
+        sd = int(sys.argv[4]) if len(sys.argv) > 4 else 1
+        per = max(1, nw // n)
+        with Pool(n) as pool:
+            rs = pool.map(walk_part, [(per, tk, sd * 100 + i) for i in range(n)])
+        print("walks %d x %d ticks (%d ticks): smallest true distance to a pillar centre %.2f (COLL_R %d); "
+              "ticks that ended inside COLL_R - 1.5: %d" % (per * n, tk, sum(r[2] for r in rs), min(r[0] for r in rs),
+                                                           COLL_R, sum(r[1] for r in rs)))
+    elif cmd == "stuck":
+        npos = int(sys.argv[2]) if len(sys.argv) > 2 else 32
+        sd = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+        per = max(1, npos // n)
+        with Pool(n) as pool:
+            rs = pool.map(stuck_part, [(per, sd * 100 + i) for i in range(n)])
+        print("positions %d x 256 headings, up held 120 ticks: runs %d, head-on stops (moved < 300 units) %d, "
+              "STUCK (turning away 8 ticks does not help either) %d; smallest distance %.2f; first stuck %s"
+              % (per * n, sum(r[2] for r in rs), sum(r[0] for r in rs), sum(r[1] for r in rs), min(r[3] for r in rs),
+                 next((r[4] for r in rs if r[4]), None)))
+    elif cmd == "gaps":
+        gaps()
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "run":
@@ -201,3 +397,5 @@ if __name__ == "__main__":
             print("    .byte " + ", ".join("$%02x" % v for v in vals[i:i + 16]))
     elif cmd == "selftest":
         selftest()
+    elif cmd in ("walks", "stuck", "gaps"):
+        _main2(cmd)

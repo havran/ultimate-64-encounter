@@ -90,7 +90,7 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
   (`127.0.0.1:8091`) to use Run on C64U against it, and the `ue2-mcp.exe` MCP server from this
   project.
 
-## Memory map (M2.4i; full list in `docs/MEMORY.md` and the comment at the top of `main.asm`)
+## Memory map (M2.5; full list in `docs/MEMORY.md` and the comment at the top of `main.asm`)
 - `$01 = $35` (BASIC and KERNAL out), own vectors at `$fffa-$ffff`. **VIC bank 3**
   (`$dd00` bits = `%00`): all VIC data is in `$c000-$ffff`.
 - `$0801` BASIC stub and code; code may grow up to `$3fff`. A data tail (sin, hash, collision
@@ -103,7 +103,7 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
 - `$c000` / `$c400` view screens (double buffer), `$c800` HUD screen, `$cc00-$cfff` reserved
   for sprites; `$e000` flipped view charset, `$e800` view charset (241 pillar characters,
   spare combined codes 241-254), `$f000` HUD charset; `$f800-$fbff` rotation tables;
-  `$fc00-$fff9` free. Nothing the main loop writes lives under I/O (`$d000-$dfff`). Colour RAM written once at start.
+  `$fc00-$fdff` near half-width table, `$fe00-$fff9` free. Nothing the main loop writes lives under I/O (`$d000-$dfff`). Colour RAM written once at start.
 - Zero page: `$02-$27` view, `$28-$46` collision, `$47-$b6` draw, scan, projection,
   combining, `$e0-$ef` player and `pillar_at`, `$f0-$f4` multiply, `$f7-$fe` text/screen
   pointers; also used: `$b7`, `$b8`, `$bb`, `$bc`, `$be`, `$c0-$c3`, `$d0`, `$d8`, `$d9`. The

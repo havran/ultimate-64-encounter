@@ -1,4 +1,4 @@
-# Memory layout (M2.4i, VIC bank 3)
+# Memory layout (M2.5, VIC bank 3)
 
 All VIC data lives in VIC bank 3 (`$c000-$ffff`, `$dd00` bits 0-1 = `%00`), so the code can grow
 from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.asm`.
@@ -6,9 +6,9 @@ from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.as
 | Range | What | Notes |
 |---|---|---|
 | `$0400-$07ff` | free | was the HUD screen |
-| `$0801-$2f31` | BASIC stub, code, variables, data tail | measured (X64 IDE build): PRG 10033 bytes |
-| after the code | data tail (sin 320, hash 256, collision reciprocal 96+, `cullarc`) | loads last; `copy_tables` moves sin/hash/coll to `$5000` first thing at start |
-| `$2f32-$3fff` | free, code room | 4302 bytes; the tail follows the code (it may load over `$4000+`, which is fine: it is only read by `copy_tables`, and must end below `$5000`) |
+| `$0801-$2f4f` | BASIC stub, code, variables, data tail | measured (X64 IDE build): PRG 10064 bytes (M2.5) |
+| after the code | data tail (sin 320, hash 256, collision reciprocal 80, `cullarc`) | loads last; `copy_tables` moves sin/hash/coll to `$5000` first thing at start |
+| `$2f51-$3fff` | free, code room | 4271 bytes; the tail follows the code (it may load over `$4000+`, which is fine: it is only read by `copy_tables`, and must end below `$5000`) |
 | `$4000-$42ff` | ring cache of the pillar cells, saved draw lists (M2.4h: two slots per buffer, `$4200-$42ff`) | `RING_PX/PZ`, `SV_L/R/HALF/COL` |
 | `$4300-$431f` | M2.4h round 2: `MT_LIST` `$4300` (16 pillar indices whose top row `mirror_top` copies to the bottom half), `MR_LIST` `$4310` (16 indices mirrored as a rectangle by `mirror_new`) | `MT_LIST`, `MR_LIST` |
 | `$4400-$4fff` | reciprocal and half-width tables | `rcp_init` |
@@ -33,7 +33,8 @@ from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.as
 | `$ef88-$eff7` | spare codes 241-247 (buffer A), 248-254 (buffer B): combined characters (flipped copies at `$e788-$e7f7`) | |
 | `$f000-$f7ff` | `CHARSET`: HUD charset (ROM copy) | `$d018` charset bits 6 |
 | `$f800-$fbff` | M2.4g rotation tables: `RQ_LO $f800`, `RQ_HI $f900` (n^2/4 >> 4), `RD_LO $fa00`, `RD_HI $fb00` (x^2/4 >> 3, x signed byte) | `rot_init` (src/project.asm) |
-| `$fc00-$fff9` | free (1018 bytes) | |
+| `$fc00-$fdff` | M2.5 half-width table hw[4] (depth 32-64 units): `HW4_LO $fc00`, `HW4_HI $fd00` | `rcp_init` (src/project.asm) |
+| `$fe00-$fff9` | free (506 bytes) | |
 | `$fffa-$ffff` | our NMI / reset / IRQ vectors | nothing may write here |
 
 `$d018` values: `D018_HUD = $2c` (screen `$c800`, charset `$f000`), `D018_A = $0a` (screen `$c000`,
@@ -61,3 +62,5 @@ M2.4h: zero page `$d0` `bv_head` (base heading of the cached pillar terms, `$ff`
 M2.4h round 2 (redraw): zero page `$5e` `RD_T`, `$69` `MT_N`, `$6a` `P_STOP` (column stop of the unrolled bodies `dca_jmp` / `dcb_jmp`), `$6b` `MR_N`; all inside `$58-$6b`, used only while `draw_pillars` / `mirror_*` run. Plain pillars write rows 1.. of every column into both screen halves (`dpr_go` / `dpr_b`), so only their top row goes through `mirror_top`; combined-character pillars are mirrored as rectangles. The clean build is 9228 bytes (measured, X64 IDE, was 8882 after round 1; end of the PRG $2c0d, data tail included), 0 errors, 0 warnings.
 
 M2.4i (frame rate option): no address changes and no zero page. New file `src/pace.asm` (code and about 30 bytes of variables: `pace`, `pace_full`, `fr_since`, `pass_go`, `cpu_mhz`, `turbo_on`, `tu_mhz`, `speed_req`, `keys_down`, `keys_now`, `kb_row`, and `joy_buf` (16 bytes, src/input.asm), `vec_hz`, `vec_hud`, `tu_*`); turbo IRQ handlers `irq_horizon_t` / `irq_hud_t` at the end of `src/irq.asm`. Registers written: `$d031` (turbo speed), `$dc02` / `$dc03` / `$dc00` (CIA 1 port directions and `$ff`, for the F1 / F3 scan). The clean build is 10033 bytes (measured, X64 IDE, was 9228), 0 errors, 0 warnings.
+
+M2.5 (near limit): the half-width table of normalisation n = 4 (depth 32-64 units) is at `$fc00` (low bytes) and `$fd00` (high bytes), made by `rcp_init`; `$fc00-$fff9` was free before, `$fe00-$fff9` (506 bytes) still is. The collision table `colltab.inc` is now 80 entries (COLL_R 80, was 96) and `cullarc.inc` was regenerated (D0 = 30 units); both live in the data tail, no address changes. The clean build is 10064 bytes (measured, X64 IDE, was 10033), 0 errors, 0 warnings.

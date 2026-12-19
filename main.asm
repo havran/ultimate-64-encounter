@@ -30,7 +30,8 @@
 ;   $4400-$45ff       M2.4b reciprocal table of the projection (RCP_LO $4400, RCP_HI
 ;                     $4500), generated at start by rcp_init (src/project.asm)
 ;   $4600-$4fff       M2.4b half-width tables hw[n][i] = 5 R >> (9 - n), n = -1..3,
-;                     a low and a high page each, also made by rcp_init
+;                     a low and a high page each, also made by rcp_init (n = 4, M2.5, is
+;                     at $fc00 / $fd00, see below)
 ;   M2.4c: $5000-$535f  sin_table (320), hash_table (256), coll_recip (96+), copied at
 ;                     start from the PRG end (sin_src/hash_src/coll_src)
 ;   M2.4c: $5400-$b3ff  per-heading product tables of all 256 headings, built at start by
@@ -66,7 +67,9 @@
 ;   $f000-$f7ff       HUD charset (CHARSET): ROM charset copy made at start
 ;   $f800-$fbff       M2.4g rotation tables made by rot_init (src/project.asm): RQ_LO $f800,
 ;                     RQ_HI $f900 (n^2/4 >> 4), RD_LO $fa00, RD_HI $fb00 (x^2/4 >> 3, x signed)
-;   $fc00-$fff9       free (1018 bytes); $fffa-$ffff our vectors (NMI, reset, IRQ)
+;   $fc00-$fdff       M2.5 half-width table hw[4][i] (depth 32 to 64 units): HW4_LO $fc00,
+;                     HW4_HI $fd00, made by rcp_init (src/project.asm)
+;   $fe00-$fff9       free (506 bytes); $fffa-$ffff our vectors (NMI, reset, IRQ)
 ;   M2.4g: src/sin16tab.inc  16-bit sine q = round(127*256*sin) (640 bytes, in the data tail,
 ;                     read by tb_init only; not copied)
 ;   M2.4c: src/cullarc.inc  arc table of the coarse cull (162 bytes, after the code)

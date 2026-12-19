@@ -2,7 +2,7 @@
 ;
 ; Pace: a new picture is shown every `pace` video frames at the earliest (irq_top, src/irq.asm):
 ; pace 2 = half rate (25 fps PAL / 30 fps NTSC, the stock C64 default), pace 1 = full rate
-; (50 / 60 fps). In half mode the main loop starts a pass only after a flip (pass_go, set by
+; (50 fps PAL; NTSC: 60 Hz display but 50 new pictures a second, labelled 50). In half mode the main loop starts a pass only after a flip (pass_go, set by
 ; irq_top), so a pass has two whole frames to finish and the flips land 2 frames apart.
 ;
 ; Turbo: start writes TURBO_D031 to $d031 (C64 Ultimate speed register; a stock C64 and a C128 in
@@ -308,7 +308,9 @@ pl_one:
     stx PL_MHZ_COL
     rts
 
+; M2.5: NTSC full rate shows 50, not 60: a pass needs a pending tick and one frame in six has none, so only
+; 50 new pictures a second are made (the display refresh is 60 Hz). NTSC half rate: 30.
 fps_tens:
-    .byte $35, $32, $36, $33
+    .byte $35, $32, $35, $33
 fps_ones:
     .byte $30, $35, $30, $30

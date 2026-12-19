@@ -5,8 +5,8 @@ pillar in that cell can pass the pass cull of src/project.asm (M2.4c coarse cull
 For a player anywhere inside its cell and a pillar anywhere inside its cell (64..191) the
 vector player -> pillar is v = (rx*256 + a, rz*256 + b) with a, b in -191..191 (plus the
 position fractions, covered by the margins). A pillar can only reach the draw list when its
-depth is at least NEAR_D * 16 units and |lateral| < 16 * ((d >> 1) + (d >> 3) + 6), d = depth
-in 16 unit steps (bv_pass); both are bounded below by depth >= 78 and
+depth is at least NEAR_D * 16 units (M2.5: NEAR_D = 2, 32 units) and |lateral| < 16 * ((d >> 1) + (d >> 3) + 6), d = depth
+in 16 unit steps (bv_pass); both are bounded below by depth >= 30 (M2.5; 78 before) and
 |lateral| <= 0.625 * depth + 100 (units, margins included). For every sample point v of the
 box the headings that satisfy this are an interval around the direction of v; the union over
 the box is the arc. The arc is widened by 2 heading steps on both sides. A cell index is
@@ -29,7 +29,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-D0 = 78.0      # depth must be at least this (units); NEAR_D * 16 = 80
+D0 = 30.0      # depth must be at least this (units); NEAR_D * 16 = 32 (M2.5, was 78 for NEAR_D = 5)
 L0 = 100.0     # |lateral| <= 0.625 * depth + L0 (units)
 SLOPE = 0.625
 STEP = 3       # sample step in units

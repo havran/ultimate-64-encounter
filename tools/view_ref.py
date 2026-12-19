@@ -32,7 +32,7 @@ import sys
 # keep in sync with src/project.asm / src/world.asm
 VIEW_RADIUS = 4
 MAX_DRAW = 16
-NEAR_D = 5
+NEAR_D = 2              # M2.5: 32 units (was 5 = 80); depth 32..63.99 is normalisation n = 4
 COLOR_NEAR_D, COLOR_MID_D = 25, 50
 COL_NEAR, COL_MID, COL_FAR = 1, 81, 161  # shade base codes (src/project.asm, view charset)
 HORIZON_ROW = 11
@@ -223,7 +223,10 @@ def project_dl(depth, lat, hf=0, cull=True):
     g = rot_g(hf)
     if g:
         m, lh8 = dn >> 7, ln >> 8
-        assert 64 <= m <= 127 and -77 <= lh8 <= 77, (m, lh8)
+        assert 64 <= m <= 127, m
+        # M2.5: n = 4 lets a visible pillar have |lh8| up to 78 (tests with 77 + 50 = 127 as the
+        # largest index of the signed byte table RD): clamp, the error is below 0.1 px at the edge
+        lh8 = max(-77, min(77, lh8))
         tl = rq(m + g) - rq(m - g)
         td = rd(lh8 + g) - rd(lh8 - g)
         dn += td
@@ -231,8 +234,10 @@ def project_dl(depth, lat, hf=0, cull=True):
         if dn >= 16384:
             dn, ln, n = dn >> 1, ln >> 1, n - 1
         elif dn < 8192:
+            if n == 4:
+                return None      # M2.5: would need n = 5 (depth below 32 units): never visible
             dn, ln, n = dn << 1, ln << 1, n + 1
-        assert -2 <= n <= 3 and 8192 <= dn < 16384, (depth, lat, hf, dn, n)
+        assert -1 <= n <= 4 and 8192 <= dn < 16384, (depth, lat, hf, dn, n)
     r = RCP[((dn >> 8) & 31) * 8 + ((dn & 255) >> 5)]
     mag = abs(ln)
     lh, ll = mag >> 8, mag & 255
