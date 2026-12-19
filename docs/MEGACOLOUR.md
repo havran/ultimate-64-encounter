@@ -1,30 +1,51 @@
-# Megacolour: the 64 MHz picture (branch `megacolour`, experiment)
+# Megacolour: the 64 MHz game (branch `megacolour`)
 
-A separate test program, not part of the game yet: `mega/scene.asm`. You walk through the
-pillar field, 160 x 144 pixels, every pixel in any of the 16 colours: plain sky and ground, mist, hills,
-clouds, sun, moon and stars, round shaded pillars. Only for the C64 Ultimate / Ultimate 64 Elite-II at 64 MHz.
+A separate program beside the normal game: `mega/scene.asm`, a first playable version. The view has
+160 x 122 pixels, every one in any of the 16 colours: plain sky and ground, mist, hills, clouds, sun, moon and
+stars, round shaded pillars, saucers, drones and shots. Below it are score, radar and shields.
+Only for the C64 Ultimate / Ultimate 64 Elite-II at 64 MHz.
+
+## The game (`mega/play.asm`, `mega/sound.asm`)
+Joystick in port 2: up / down walk, left / right turn, fire shoots (held: again every 12 ticks). SPACE: pause.
+F1: another look. After GAME OVER fire starts again.
+- **Waves**: wave n brings n + 2 saucers, at most 8; from wave 3 on two at a time. A wave shot down gives 500
+  points and a shield, and the next one has the next of the four looks.
+- **Saucers** (100 points) come out of the mist, circle the player, keep off the pillars and shoot.
+- **Drones** (200 points) come from wave 2 on and head for the player; the HUD warns.
+- **Shots** bounce off pillars, the player's and the enemy's; a hit after a bounce counts double.
+- 5 shields; after a hit the player is safe for 60 ticks and the border flashes.
+- **Radar**: what is round the player, ahead is up. Yellow: saucers, white: their shots, red: the drone.
+- Everything counts in ticks, 50 a second on PAL and NTSC. All numbers are first guesses, to be tuned by playing.
 
 ## How it works
 - **Start screen** (`mega/lead.asm`): the Ultimate turns the turbo on only 2-4 seconds after a program starts (seen
   by the user), and the picture is garbage until then. So there is ordinary text first, with the measured speed.
   64 MHz must be there 25 times in a row; then it waits for fire or SPACE (the user's choice).
   Without 64 MHz it says after some 8 seconds what to set, and goes on when it is set.
-- The CPU writes the border colour (`$d020`) for every pixel in step with the raster beam; the VIC's
-  own display is off, no sprites. The lock to the raster and the rule "8 hires pixels are 63 cycles"
+- The CPU writes the background colour (`$d021`) for every pixel in step with the raster beam. The lock to the raster and the rule "8 hires pixels are 63 cycles"
   come from c64hover (`mega/hires.asm`, our own, MIT).
+- **The text below** is the VIC's own 40-column screen, 3 rows, with sprites for the radar's points (the user's wish; a
+  drawn panel was tried first and cost 22 lines of time). While the view is shown the VIC must not stop the CPU to
+  fetch text: the vertical scroll in `$d011` is changed in every line so that it never matches. The VIC then shows
+  the byte at the end of its bank (`$7fff`), which has to be 0. The technique is c64hover's (`mega/engine.asm`).
+- **Objects** (`mega/objects.asm`): images of 31 x 32 or 31 x 16 pixels, scaled line by line into the patterns, the
+  farthest first; nearer pillars cover them. A line that shows one gets a pattern of its own (74 in all). Drawing stops
+  at raster line 60, so with very many of them the last lines of one could be missing, but the picture is in time.
+- Messages are letters of 4 x 7 pixels, twice as high, with a black shadow.
 - **No picture is stored.** Plain lines are the same until a pillar begins or gets wider, so a picture has some
-  15 *patterns* (160 colour numbers, one page), at most 35 of 46 possible at 110,000 random places (Python). A list of
-  144 bytes says which pattern a line shows. The lower half uses the same patterns as the upper one. The 34 lines
+  15 *patterns* (160 colour numbers, one page), at most 35 at 110,000 random places (Python). A list of
+  122 bytes says which pattern a line shows. The lower half uses the same patterns as the upper one. The 34 lines
   that show something in the sky get copies of their own.
-- **Every line has its own table of 128 colours.** Colour number = 4 * material + dot class (0..3); materials: what
+- **A line has one of 28 tables of 128 colours**: 7 kinds of background times 4 rows of the dots. Colour number = 4 * material + dot class (0..3); materials: what
   is behind (sky, mist, haze or ground), pillars (5 distances x 5 shades), hills, clouds, sun / moon, stars.
+  The last 16 numbers are the colours themselves, for objects and messages.
 - **Sky and ground are plain** (the user's choice). Gradients with regular and with random dots were tried first:
   they work, but dots that stand still look wrong while turning, and moving ones show their repetition.
 - **Every mood has a palette of its own** (`mega/palette.asm`, the colours are in `gen_scene.py`): the C64 sends 48 bytes
   to the Ultimate's command interface (control target 4, `$52` SET_PALETTE) while the screen is black between
   two moods. It changes only the running picture; after a C64 reset the normal colours are back (tried).
-  All moods use the numbers alike: black, clouds, 3 of the sky, sun, mist, haze, ground, 2 of the hills, 5 of the
-  pillars. If "Command Interface" is off or does not know the command, the moods for the normal palette are used.
+  All moods use the numbers alike: black, white, yellow and red (the same in all of them, for objects, text and HUD),
+  3 of the sky, mist, haze, ground, hills, 5 of the pillars. If "Command Interface" is off or does not know the command, the moods for the normal palette are used.
   Not tried: an Ultimate with its own default palette in the second case.
 - **The sky** has three plain colours; between two of them lines alternate, like in the mist.
 - **Mist** lies on the horizon and hides where the pillars end: 6 plain lines above it and 16 below, where mist, a
@@ -42,7 +63,7 @@ clouds, sun, moon and stars, round shaded pillars. Only for the C64 Ultimate / U
   A level keeps its mood; from one to the next there is a plain cut: all line tables are made at once, the
   screen is black for a moment (estimate: 1-2 pictures). Slow transitions were built and worked, but were
   left out as not needed.
-- One pixel: `ldy pattern+x` (4), `lda (tab),y` (5), `sta $d020` (4) and 2-3 cycles of padding. The
+- One pixel: `ldy pattern+x` (4), `lda (tab),y` (5), `sta $d021` (4) and 2-3 cycles of padding. The
   page of the 160 `ldy` is patched between the lines.
 - The next picture is built after the last line of the one shown, in a single buffer.
 - **Walking** uses the game's own files unchanged (`src/world.asm`, `src/collide.asm`, `src/math.asm` and the
@@ -63,22 +84,27 @@ clouds, sun, moon and stars, round shaded pillars. Only for the C64 Ultimate / U
 ## Memory
 | Range | What |
 |---|---|
-| `$0801-$1d3a` | code (the line alone 1560 bytes, its patching 480) |
-| `$2000-$67ff` | line tables (18 KB, made at every cut); before that the start screen |
+| `$0300-$03bf` | colours of the objects' images, places of the radar's sprites |
+| `$0801-$1fff` | code (the line alone 1560 bytes, its patching 480), sound |
+| `$2000-$2dff` | the 28 line tables (made at every cut); before that the start screen |
+| `$2e00-$417c` | objects, the game's rules, HUD |
+| `$4400-$47ff` | text screen, 3 sprites |
+| `$4800-$4a27` | its characters |
+| `$5000-$67ff` | 24 patterns; before that the objects' images |
 | `$6800-$7dff` | patterns of the 22 lines with clouds, sun, stars |
-| `$7e00-$7fff` | the palettes and the code that sends them |
+| `$7e00-$7fff` | the palettes and the code that sends them; `$7fff` is 0 for the VIC |
 | `$8000-$80ff` | four moods |
 | `$8100-$89e5` | hills, clouds, sun, stars |
-| `$89e6-$a555` | tables of the projection, `field.asm`, the game's walking and world |
+| `$89e6-$a7ff` | tables of the projection, `field.asm`, the game's walking and world, the drone's image |
 | `$a800-$b3ff` | patterns of the 12 lines with hills |
 | `$b400-$b7ff` | multiplication tables (made at start) |
-| `$b800-$c5ff` | patterns of pillars, 14 more |
-| `$c600-$cc2f` | products of the heading, whose pixel it is, pillars found |
-| `$cd00-$cfff` | work tables |
-| `$e000-$ff9f` | 32 patterns of pillars (and the vectors at `$fffa`) |
+| `$b800-$c5ff` | 14 more patterns |
+| `$c600-$cfff` | products of the heading, whose pixel it is, pillars found, work tables, objects |
+| `$d000-$dfff` | the objects' images, under the I/O |
+| `$e000-$ff9f` | 32 patterns (and the vectors at `$fffa`) |
 
 ## Measured
-The entries up to the last one are about earlier versions with gradients.
+The entries are in the order of the versions; the last ones are about the game.
 
 Real Ultimate 64-II (PAL, first version: 3 fixed colour sets, 2 x 4 dither): seen by the user: steady, no
 flicker or shaking, smooth turning, fog good, dots a little rough. Counters: 50 pictures a second, none late.
@@ -125,6 +151,15 @@ ue2emu 0.8.0, firmware 3.15a:
 - Start screen: PAL with the turbo off (1 MHz shown, then the help), switched on meanwhile (64 MHz, starts). It
   waits (9 s tried) and starts by fire and by SPACE, on PAL and NTSC. The slow first picture is gone (it was ready 89 lines after the end once,
   in the emulator; 146 on the real Ultimate).
+- Objects and messages: 0 wrong pixels in 8 PAL and 4 of 5 NTSC screenshots with random objects; in the fifth (8 or 9, some
+  very near) the last lines were missing on purpose, see above.
+- **The game** with text HUD, played by a script (it turns to the nearest enemy, shoots, walks): waves 1, 2, 5, 8 on PAL and
+  NTSC, wave cleared, look changed, drones, game over, new game, best score, pause, F1, and once without the command
+  interface (NTSC). No late picture: the next one is ready at most 112 lines after the view ends on PAL (of 190) and
+  101 on NTSC (of 141). 0 wrong pixels of 19 520 in 5 PAL and 4 NTSC screenshots.
+- 28 bounces: the angle is right within 13 degrees (places taken only now and then, so part of it is the measuring);
+  saucers never closer than 74 units to a pillar's middle.
+- Not checked: the sound (nobody has heard it yet), the game on the real Ultimate, how hard it is for a person.
 - Not checked: 48 MHz (c64hover could not keep up there).
 
 ## Commands
@@ -134,12 +169,11 @@ python -I mega/gen_scene.py [--preview DIR]
 64tass -a -q mega/scene.asm -o build/scene.prg -l build/scene.lbl
 python -I mega/emu.py load [old] | shot OUT.png | check OUT.png     (own ue2emu, see CLAUDE.md)
 ```
-Joystick in port 2: up / down walk, left / right turn, fire = next mood.
-SPACE stops the clouds or lets them drift. `emu.py lists COUNT` compares the draw lists at random places.
+`emu.py check` pauses the game (it stays paused). `emu.py lists COUNT` compares the draw lists at random places.
 
 ## Open
-- Enemies, shots and radar: hardware sprites stop the CPU, so objects would be drawn into patterns
-  (their lines need patterns of their own) or the sprites' timing has to be measured.
+- Tuning by playing: speeds, how often they shoot, number of enemies. Later: a gate between the waves, more kinds of
+  enemies, a title and a table of best scores.
 - A pillar's dark side is black by day, like the border around the picture: very near ones look cut out there.
 - 320 pixels: no time for a table per pixel; would need stored lines in final colours.
-- The whole screen at the sides and above (more lines) and the HUD as text (c64hover does this).
+- The whole screen at the sides and above (more lines).
