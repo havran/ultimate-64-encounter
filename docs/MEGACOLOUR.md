@@ -1,24 +1,31 @@
 # Megacolour: the 64 MHz picture (branch `megacolour`, experiment)
 
 A separate test program, not part of the game yet: `mega/scene.asm`. You walk through the
-pillar field, 160 x 144 pixels, every pixel in any of the 16 colours: plain sky and ground, hills,
+pillar field, 160 x 144 pixels, every pixel in any of the 16 colours: plain sky and ground, mist, hills,
 clouds, sun, moon and stars, round shaded pillars. Only for the C64 Ultimate / Ultimate 64 Elite-II at 64 MHz.
 
 ## How it works
+- **Start screen** (`mega/lead.asm`): the Ultimate turns the turbo on only 2-4 seconds after a program starts (seen
+  by the user), and the picture is garbage until then. So there is ordinary text first, with the measured speed.
+  64 MHz must be there 25 times in a row; then fire or SPACE starts, or it starts by itself 2.5 seconds later.
+  Without 64 MHz it says after some 8 seconds what to set, and goes on when it is set.
 - The CPU writes the border colour (`$d020`) for every pixel in step with the raster beam; the VIC's
   own display is off, no sprites. The lock to the raster and the rule "8 hires pixels are 63 cycles"
   come from c64hover (`mega/hires.asm`, our own, MIT).
-- **No picture is stored.** All plain lines between two pillar tops are the same, so a picture has one
-  *pattern* (160 colour numbers, one page) per pillar plus an empty one, at most 17. A list of 144 bytes says
-  which pattern a line shows. The lower half uses the same patterns as the upper one. The 34 lines that show
-  something in the sky get copies of their own.
-- **Every line has its own table of 128 colours.** Colour number = 4 * material + dot class (0..3); materials: sky
-  or ground, pillars (5 distances x 5 shades), hills, clouds, sun / moon, stars.
+- **No picture is stored.** Plain lines are the same until a pillar begins or gets wider, so a picture has some
+  12 *patterns* (160 colour numbers, one page), at most 32 of 46 possible at 139,000 random places (Python). A list of
+  144 bytes says which pattern a line shows. The lower half uses the same patterns as the upper one. The 34 lines
+  that show something in the sky get copies of their own.
+- **Every line has its own table of 128 colours.** Colour number = 4 * material + dot class (0..3); materials: what
+  is behind (sky, mist, haze or ground), pillars (5 distances x 5 shades), hills, clouds, sun / moon, stars.
 - **Sky and ground are plain** (the user's choice). Gradients with regular and with random dots were tried first:
   they work, but dots that stand still look wrong while turning, and moving ones show their repetition.
-- **Pillars are solid** (the user's rule: never transparent). A pillar never has a colour of the sky, ground or
-  hills of its mood, and its dots mix only colours close to each other; `gen_scene.py` stops if this is
-  broken. Distance only lowers the contrast. Dots: a 4 x 4 Bayer matrix; the class counts from the pillar's left
+- **Mist** lies on the horizon and hides where the pillars end: 6 plain lines above it and 16 below, where mist, a
+  second colour (haze) and ground alternate line by line, so it gets thinner. It costs nothing while drawing, only
+  other colours in the line tables. The hills rise behind it.
+- **Pillars are solid** (the user's rule: never transparent). A pillar never has a colour of the sky, ground,
+  mist or hills of its mood, and its dots mix only colours close to each other; `gen_scene.py` stops if this is
+  broken. With the distance they fade to a solid colour near the mist's. Dots: a 4 x 4 Bayer matrix; the class counts from the pillar's left
   edge, so they stick to it.
 - **The sky's things** lie on a ring of 1024 pixels, 4 a heading (pillars move 3.5 pixels in the middle to 4.2 at
   the edges, measured from the draw lists); the clouds also drift, a pixel in 16 frames. Hills are one height
@@ -31,24 +38,34 @@ clouds, sun, moon and stars, round shaded pillars. Only for the C64 Ultimate / U
   page of the 160 `ldy` is patched between the lines.
 - The next picture is built after the last line of the one shown, in a single buffer.
 - **Walking** uses the game's own files unchanged (`src/world.asm`, `src/collide.asm`, `src/math.asm` and the
-  tables), 50 steps a second on PAL and NTSC (there five in six frames). The projection (`mega/field.asm`) is new:
-  the same numbers as `tools/view_ref.py` with radius 7, but plain code, no caches and no 24 KB of tables.
-- The patterns are made from the nearest pillar to the farthest: each is a copy of the one before with one more
-  pillar behind it, so many near pillars cost little.
+  tables), 50 steps a second on PAL and NTSC (there five in six frames), but two steps
+  of the player each time, each with its collisions: twice the normal game's speed (the user's wish); turning is
+  as before. The projection (`mega/field.asm`) is new:
+  the same numbers as `tools/view_ref.py`, but plain code, no caches and no 24 KB of tables.
+- **View**: 7 cells (depth 1792 units), where the mist hides the rest; 6 pillars in view on average, at most 15. A
+  quick test with one byte each for depth and side leaves out the cells that cannot be seen (no pillar lost
+  at 24,000 random places, in Python). 14 cells were built and worked (set `RADIUS` and `FAR` in both
+  `field.asm` and `gen_scene.py`), but took about 25 raster lines more at crowded places.
+- **Round tops and bottoms**: the near side of a round pillar is nearer than its middle, so its top rises there by
+  w * w / (140 - w / 2) rows (w = width in pixels): nothing far away, 3 rows at 20 pixels.
+- The patterns are made from the top line down to the horizon: each is a copy of the one above plus what pillars
+  have more there. A list says whose every pixel is, so nearer pillars win and every pixel is drawn about once.
 
 ## Memory
 | Range | What |
 |---|---|
-| `$0801-$1a3a` | code (the line alone 1560 bytes, its patching 480) |
-| `$2000-$67ff` | line tables (18 KB, made at every cut) |
+| `$0801-$1d3a` | code (the line alone 1560 bytes, its patching 480) |
+| `$2000-$67ff` | line tables (18 KB, made at every cut); before that the start screen |
 | `$6800-$7dff` | patterns of the 22 lines with clouds, sun, stars |
 | `$8000-$80ff` | four moods |
 | `$8100-$89e5` | hills, clouds, sun, stars |
-| `$89e6-$a1a0` | tables of the projection, `field.asm`, the game's walking and world |
+| `$89e6-$a531` | tables of the projection, `field.asm`, the game's walking and world |
+| `$a800-$b3ff` | patterns of the 12 lines with hills |
 | `$b400-$b7ff` | multiplication tables (made at start) |
-| `$c600-$c93f` | products of the heading, pillars found |
-| `$cd00-$cfff` | draw list, work tables |
-| `$e000-$fcff` | patterns of the pillars, of the 12 lines with hills |
+| `$b800-$c5ff` | patterns of pillars, 14 more |
+| `$c600-$cc2f` | products of the heading, whose pixel it is, pillars found |
+| `$cd00-$cfff` | work tables |
+| `$e000-$ff9f` | 32 patterns of pillars (and the vectors at `$fffa`) |
 
 ## Measured
 The entries up to the last one are about earlier versions with gradients.
@@ -77,6 +94,18 @@ ue2emu 0.8.0, firmware 3.15a:
   screenshots, one with 15 pillars, the nearest over the full height and 85 pixels wide. No late picture;
   the next one is ready at most 75 lines after the picture ends (of 168 / 119), also at the 3 most crowded of
   6000 free places (15 pillars). Walking speed: 329 units a second on PAL, 322 on NTSC (one step is 6.5).
+- View of 14 cells and round tops: the draw lists of 29 random places (13 PAL, 16 NTSC) equal Python's; 0 wrong pixels
+  in 2 PAL and 3 NTSC screenshots (and 3 + 3 before the hills were made faster), two of them at the most crowded
+  place (40 pillars, 36 patterns). No late picture while walking there; the next one is ready 95 lines (PAL) and 92
+  (NTSC) after the picture ends at the latest, of 168 / 119: some 20 lines are left on NTSC.
+- Mist, 7 cells: the draw lists of 21 random places (10 PAL, 11 NTSC) equal Python's; 0 wrong pixels in 3 PAL and
+  3 NTSC screenshots (every mood on one of them). No late picture; the next one is ready 67 lines (PAL) and 68
+  (NTSC) after the picture ends at the latest, of 168 / 119, also at the 4 most crowded places found.
+- Twice the speed: 645 units a second forwards, 397 backwards, the same on PAL and NTSC; turning 36 of 256 a
+  second while walking; never closer than 92 units to a pillar's middle in 8 runs among them (80 = touching).
+- Start screen: PAL with the turbo off (1 MHz shown, then the help), switched on meanwhile (64 MHz, starts); start by
+  itself and by fire on PAL and NTSC. The slow first picture is gone (it was ready 89 lines after the end once,
+  in the emulator; 146 on the real Ultimate).
 - Not checked: 48 MHz (c64hover could not keep up there).
 
 ## Commands
@@ -86,7 +115,7 @@ python -I mega/gen_scene.py [--preview DIR]
 64tass -a -q mega/scene.asm -o build/scene.prg -l build/scene.lbl
 python -I mega/emu.py load | shot OUT.png | check OUT.png     (own ue2emu, see CLAUDE.md)
 ```
-It walks by itself until the joystick in port 2 is used: up / down walk, left / right turn, fire = next mood.
+Without fire it walks by itself until the joystick in port 2 is used: up / down walk, left / right turn, fire = next mood.
 SPACE stops the clouds or lets them drift. `emu.py lists COUNT` compares the draw lists at random places.
 
 ## Open

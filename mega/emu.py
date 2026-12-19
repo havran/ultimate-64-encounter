@@ -64,12 +64,12 @@ def counters():
         return z[at[name]] + 256 * z[at[name] + 1]
     return dict(state=tuple(z[i] for i in (0xe2, 0xe1, 0xe0, 0xe5, 0xe4, 0xe3, at["heading"], 0xe6)), mood=z[at["mood"]],
                 ntsc=z[at["ntsc"]], frames=word("frames"), ready=(z[at["work"] + 1], z[at["work"]]), late=z[at["late"]],
-                stopped=z[at["stopped"]], drift=word("drift"), pillars=z[at["n"]])
+                stopped=z[at["stopped"]], drift=word("drift"), pillars=z[at["found"]], patterns=z[at["page"]] + 1)
 
 
 def lists(count):
     """The player at random places: the draw list of the C64 against the one of gen_scene.py."""
-    rnd, bad, most, at = random.Random(count), 0, 0, labels()
+    rnd, bad, most, rereads, at = random.Random(count), 0, 0, 0, labels()
     for i in range(count):
         st = tuple(rnd.randrange(256) for _ in range(8))
         if i % 3 == 0:                      # beside a pillar, where it is wide
@@ -83,16 +83,23 @@ def lists(count):
         rest("POST", "/v1/machine:writemem?address=00E0", bytes((st[2], st[1], st[0], st[5], st[4], st[3], st[7])))
         rest("POST", "/v1/machine:writemem?address=%04X" % at["heading"], bytes(st[6:7]))
         control("wait 60")
-        got, m = mem(0xcd00, 112), counters()
-        have = [tuple(got[16 * f + j] for f in range(5)) + (got[80 + j] + 256 * got[96 + j],) for j in range(m["pillars"])]
         want = g.draw_list(st)
+        for again in range(6):              # (it may be read while the C64 is making it; a real error stays)
+            got, m = mem(0xc900, 13 * 48), counters()
+            have = []
+            for j in got[12 * 48:12 * 48 + m["pillars"]]:
+                l, r, half, extra, base, step, ul, uh, wl, wh, kl, kh = got[j:12 * 48:48]
+                have.append((kl + 256 * kh, ul + 256 * uh - (65536 if uh > 127 else 0), wl + 256 * wh, half, extra, base, step))
+            if have == want:
+                break
+        rereads += again
         most = max(most, len(want))
         if have != want or m["state"] != st:
             bad += 1
             print("at", st, m["state"], "C64", have, "Python", want)
             if bad > 2:
                 break
-    print("draw lists", i + 1, "wrong", bad, "most pillars", most, counters())
+    print("draw lists", i + 1, "wrong", bad, "read again", rereads, "most pillars", most, counters())
 
 
 def unpng(path):

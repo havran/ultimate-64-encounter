@@ -1,54 +1,79 @@
 ; The pillar field: which pillars are in view and where, from the player's place and heading.
 ;
 ; Movement, collision, multiplication and the world are the game's own files (src/*.asm, unchanged).
-; The projection is written anew: the same numbers as tools/view_ref.py (project, radius 7), but plain
-; code instead of the tables and caches the game needs at 1 MHz.
+; The projection is written anew: the same numbers as tools/view_ref.py, but plain code instead of the
+; tables and caches the game needs at 1 MHz. Pillars are in view up to a depth of FAR; the code can do up
+; to 4096 units (RADIUS 14, FAR 256).
 ;
-; field makes the draw list EL .. EA1, n entries, far to near (sorted by width).
+; field finds the pillars in view: found, the fields FL .. FKH of each, ORD = their order, far to near.
+; build (scene.asm) makes the patterns from that.
 
-fk      = $a8           ; 3: step of a table, 16.8
-fa      = $ab           ; 3: its value
-dep     = $ae           ; 2: depth, 1/16 unit
-lat     = $b0           ; 2: distance to the right of the line of sight
-wd      = $b2           ; 2: the player's share of both
-wl      = $b4           ; 2
-fx      = $b6           ; cell of the window, 0..14
-fz      = $b7
-fend    = $b8
-ax      = $b9           ; place in the cell, / 16 and rest, as table indexes
-bx      = $ba
-az      = $bb
-bz      = $bc
-nn      = $bd           ; shifts left that brought the depth into 8192..16383
-gg      = $be           ; heading fraction as an angle, 1/2048
-fd      = $bf           ; depth / 256
-rr      = $c0           ; 2: reciprocal of the depth
-c8      = $c2           ; 2: middle on the screen, 1/8 pixel
-hw      = $c4           ; 2: half the width, 1/8 pixel
-lft     = $c6           ; 2
-rgt     = $c8           ; 2
-wid     = $ca           ; 2
-cutoff  = $cc           ; 2: pixels of the pillar left of the screen
-uu      = $ce           ; the player's place within 16 units, 1/16 unit
-vv      = $cf
+fk      = $a8           ; 4: step of a table, 24.8
+fa      = $ac           ; 4: its value
+dep     = $b0           ; 3: depth, 1/16 unit
+lat     = $b3           ; 3: distance to the right of the line of sight
+wd      = $b6           ; 2: the player's share of both
+wl      = $b8           ; 2
+fx      = $ba           ; cell of the window, 0 .. 2 * RADIUS
+fz      = $bb
+fend    = $bc
+ax      = $bd           ; place in the cell, / 16 and rest, as table indexes
+bx      = $be
+az      = $bf
+bz      = $c0
+nn      = $c1           ; shifts left that brought the depth into 8192..16383
+gg      = $c2           ; heading fraction as an angle, 1/2048
+fd      = $c3           ; depth / 256
+rr      = $c4           ; 2: reciprocal of the depth
+c8      = $c6           ; 2: middle on the screen, 1/8 pixel
+hw      = $c8           ; 2: half the width, 1/8 pixel
+lft     = $ca           ; 2
+rgt     = $cc           ; 2
+wid     = $ce           ; 2
 found   = $d0           ; pillars in view
 t24     = $d1           ; 3
 kk      = $d4           ; 2: sine or cosine, 127 * 256
+cx0     = $d7           ; cell of the window's corner
+cz0     = $d8
+rowd    = $d9           ; depth of a row of cells, 1/64 unit, + 3
+rowl    = $da           ; ... and to the right
+midd    = $db           ; 2: from the player to the middle of the cell, 1/16 unit
+midl    = $dd           ; 2
+sgn     = $df
 
-TL      = $c600         ; products with the sine (0..47) and the cosine (48..95): 15 cells, 16 + 16 parts
-TH      = $c700
-FL      = $c800         ; what was found, 32 bytes a field, like EL ..
-FR      = $c820
-FH      = $c840
-FB      = $c860
-FS      = $c880
-F0      = $c8a0
-F1      = $c8c0
-FKL     = $c8e0         ; hw
-FKH     = $c900
-ORD     = $c920         ; the order, far to near
-MAXF    = 32
-MAXN    = 16
+RADIUS  = 9             ; cells to look at: enough for FAR at the sides of the screen too
+FAR     = 112           ; depth / 16 units: 7 cells
+CELLS   = 2 * RADIUS + 1
+SL      = $c600         ; cell * 256 units * sine, 1/16 unit, 24 bit
+SM      = $c620
+SH      = $c640
+KL      = $c660         ; ... * cosine
+KM      = $c680
+KH      = $c6a0
+QS      = $c6c0         ; both / 1024: 1/64 unit, 8 bit
+QK      = $c6e0
+TL      = $c700         ; place in the cell: sine: 16 units (0..15), units (16..31); the same with the cosine
+TH      = $c740
+OWN     = $c780         ; whose is the pixel: 0 nobody's, else the place in the order + 1
+MAXF    = 48
+FL      = $c900         ; the pillars found: left, right pixel on the screen
+FR      = FL + MAXF
+FH      = FR + MAXF     ; lines above the horizon at the sides
+FE      = FH + MAXF     ; ... and how many more in the middle
+FB      = FE + MAXF     ; colour number of the darkest shade
+FS      = FB + MAXF     ; shades a pixel, 1/256
+FUL     = FS + MAXF     ; left pixel, also outside the screen
+FUH     = FUL + MAXF
+FWL     = FUH + MAXF    ; width
+FWH     = FWL + MAXF
+FKL     = FWH + MAXF    ; hw
+FKH     = FKL + MAXF
+ORD     = FKH + MAXF    ; the order, far to near
+FRANK   = ORD + MAXF    ; place in it + 1 (the rest is for build)
+NEXT    = FRANK + MAXF   ; list of the pillars that change in a line
+CURL    = NEXT + MAXF   ; what is drawn already
+CURR    = CURL + MAXF
+        .cerror CURR + MAXF > $cd00, "too many fields"
 
 add16   .macro                  ; \1 += table part \2, index \3
         ldx \3
@@ -76,6 +101,39 @@ half16  .macro                  ; signed / 2
         ror \1 + 1
         ror \1
         .endm
+add24   .macro                  ; \1 += table \2, index \3
+        ldx \3
+        lda \1
+        clc
+        adc \2,x
+        sta \1
+        lda \1 + 1
+        adc \2 + $20,x
+        sta \1 + 1
+        lda \1 + 2
+        adc \2 + $40,x
+        sta \1 + 2
+        .endm
+sub24   .macro
+        ldx \3
+        lda \1
+        sec
+        sbc \2,x
+        sta \1
+        lda \1 + 1
+        sbc \2 + $20,x
+        sta \1 + 1
+        lda \1 + 2
+        sbc \2 + $40,x
+        sta \1 + 2
+        .endm
+ext24   .macro                  ; the third byte of a signed word
+        lda \1 + 1
+        ora #$7f
+        bmi +
+        lda #0
++       sta \1 + 2
+        .endm
 
 field   ldy heading
         lda sin16_lo,y
@@ -83,14 +141,35 @@ field   ldy heading
         lda sin16_hi,y
         sta kk + 1
         ldx #0
+        ldy #0
         jsr products
         ldy heading
         lda sin16_lo + 64,y
         sta kk
         lda sin16_hi + 64,y
         sta kk + 1
-        ldx #48
+        ldx #KL - SL
+        ldy #32
         jsr products
+        ldx #CELLS - 1
+-       lda SH,x
+        lsr
+        sta t24
+        lda SM,x
+        ror
+        lsr t24
+        ror
+        sta QS,x
+        lda KH,x
+        lsr
+        sta t24
+        lda KM,x
+        ror
+        lsr t24
+        ror
+        sta QK,x
+        dex
+        bpl -
 
         lda HEAD_F              ; ((f * 201 >> 8) + 2) >> 2
         sta MUL_A
@@ -136,14 +215,12 @@ field   ldy heading
         lsr
         lsr
         lsr
-        ora #16
         sta ax
         lda PZ_L
         lsr
         lsr
         lsr
         lsr
-        ora #16
         sta az
         jsr clear24             ; u * sin + v * cos
         ldx heading
@@ -157,7 +234,7 @@ field   ldy heading
         sta wd + 1
         sty wd
         #add16 wd, 0, ax
-        #add16 wd, 48, az
+        #add16 wd, 32, az
         jsr clear24             ; u * cos - v * sin
         ldx heading
         lda uu
@@ -173,131 +250,218 @@ field   ldy heading
         jsr round7
         sta wl + 1
         sty wl
-        #add16 wl, 48, ax
+        #add16 wl, 32, ax
         #sub16 wl, 0, az
 
+        lda TL + 8              ; the middle of a cell
+        clc
+        adc TL + 32 + 8
+        sta midd
+        lda TH + 8
+        adc TH + 32 + 8
+        sta midd + 1
+        lda midd
+        sec
+        sbc wd
+        sta midd
+        lda midd + 1
+        sbc wd + 1
+        sta midd + 1
+        lda TL + 32 + 8
+        sec
+        sbc TL + 8
+        sta midl
+        lda TH + 32 + 8
+        sbc TH + 8
+        sta midl + 1
+        lda midl
+        sec
+        sbc wl
+        sta midl
+        lda midl + 1
+        sbc wl + 1
+        sta midl + 1
+
+        lda PX_H
+        sec
+        sbc #RADIUS
+        sta cx0
+        lda PZ_H
+        sec
+        sbc #RADIUS
+        sta cz0
         lda #0
         sta found
         sta fz
-fi_row  ldx fz
-        lda #7
-        sec
-        sbc winw,x
-        sta fx
-        lda #7
+fi_row  ldy fz                  ; the row's share of depth and distance to the right
+        lda midd + 1
+        ora #$7f
+        bmi +
+        lda #0
++       sta t24 + 2
+        lda midd
         clc
-        adc winw,x
+        adc KL,y                ; (only for the carry)
+        lda midd + 1
+        adc KM,y
+        sta rowd
+        lda t24 + 2
+        adc KH,y
+        lsr
+        ror rowd
+        lsr
+        ror rowd
+        lda rowd
+        clc
+        adc #3
+        sta rowd
+        lda midl + 1
+        ora #$7f
+        bmi +
+        lda #0
++       sta t24 + 2
+        lda midl
+        sec
+        sbc SL,y
+        lda midl + 1
+        sbc SM,y
+        sta rowl
+        lda t24 + 2
+        sbc SH,y
+        lsr
+        ror rowl
+        lsr
+        ror rowl
+        lda #RADIUS
+        clc
+        adc winw,y
         sta fend
-fi_cell lda PX_H
-        clc
-        adc fx
+        lda #RADIUS
         sec
-        sbc #7
-        sta PA_CX
-        lda PZ_H
+        sbc winw,y
+        sta fx
+        clc                     ; pillars are only in cells with an even sum
+        adc cx0
+        clc
+        adc cz0
         clc
         adc fz
-        sec
-        sbc #7
+        lsr
+        bcc fi_cell
+        inc fx
+fi_cell ldx fx
+        lda QS,x
+        clc
+        adc rowd
+        bmi fi_next             ; behind the player
+        tay
+        lda QK,x
+        clc
+        adc rowl
+        bpl +
+        eor #$ff
++       cmp LIMT,y
+        beq +
+        bcs fi_next             ; outside at the side
++       txa
+        clc
+        adc cx0
+        sta PA_CX
+        lda fz
+        clc
+        adc cz0
         sta PA_CZ
         jsr pillar_at
         bcc fi_next
         jsr pillar
 fi_next lda fx
-        cmp fend
-        beq +
-        inc fx
-        jmp fi_cell
-+       inc fz
-        lda fz
-        cmp #15
-        bne fi_row
-
-        ; the nearest 16 into the draw list
-        lda found
-        sec
-        sbc #MAXN
-        bcs +
-        lda #0
-+       sta fd                  ; so many are left out
-        lda found
-        sec
-        sbc fd
-        sta n
-        beq fi_none
-        ldy #0
-fi_copy sty fx
-        tya
         clc
-        adc fd
-        tax
-        lda ORD,x
-        tax
-        .for f = 0, f < 7, f += 1
-        lda FL + 32 * f,x
-        sta EL + 16 * f,y
-        .next
-        iny
-        cpy n
-        bne fi_copy
-fi_none rts
+        adc #2
+        sta fx
+        cmp fend
+        bcc fi_cell
+        beq fi_cell
+        inc fz
+        lda fz
+        cmp #CELLS
+        beq +
+        jmp fi_row
++       rts
 
-winw    .byte 3, 5, 6, 6, 7, 7, 7, 7, 7, 7, 7, 6, 6, 5, 3       ; a circle of 8 cells
+winw    .byte 4, 5, 7, 7, 8, 9, 9, 9, 9, 9, 9, 9, 9, 9, 8, 7, 7, 5, 4       ; a circle of 10 cells
+        .cerror * - winw != CELLS, "another radius"
 
-; products of kk for the table from X on: cell r (-7..7): r * 32 kk, 16 units: 2 kk, unit: kk / 8
+; products of kk: cell r (-RADIUS..RADIUS): r * 32 kk for the table SL + X, 16 units: 2 kk, units: kk / 8 for TL + Y
 ; (all / 256, rounded down one by one like the game's tables)
 products
-        lda kk
-        sta fk
-        lda kk + 1
-        sta fk + 1
-        jsr sign
+        sty sgn
+        jsr factor
         ldy #5
 -       asl fk
         rol fk + 1
         rol fk + 2
+        rol fk + 3
         dey
         bne -
-        lda fk                  ; from -7 * 32 kk = 32 kk - 256 kk
-        sta fa
-        lda fk + 1
+        sty fa
+        sty fa + 1
+        sty fa + 2
+        sty fa + 3
+        ldy #RADIUS
+-       lda fa
         sec
-        sbc kk
+        sbc fk
+        sta fa
+        lda fa + 1
+        sbc fk + 1
         sta fa + 1
-        lda fk + 2
-        sbc kk + 1
+        lda fa + 2
+        sbc fk + 2
         sta fa + 2
-        ldy #15
-        jsr fill
+        lda fa + 3
+        sbc fk + 3
+        sta fa + 3
+        dey
+        bne -
+        ldy #CELLS
+-       lda fa + 1
+        sta SL,x
+        lda fa + 2
+        sta SM,x
+        lda fa + 3
+        sta SH,x
+        jsr onward
         inx
-        lda kk
-        sta fk
-        lda kk + 1
-        sta fk + 1
-        jsr sign
+        dey
+        bne -
+        ldx sgn
+        jsr factor
         asl fk
         rol fk + 1
         rol fk + 2
-        jsr fill0
-        lda kk
-        sta fk
-        lda kk + 1
-        sta fk + 1
-        jsr sign
+        rol fk + 3
+        jsr fill
+        jsr factor
         ldy #3
 -       #half16 fk
         dey
         bne -
-fill0   lda #0
+fill    lda #0
         sta fa
         sta fa + 1
         sta fa + 2
         ldy #16
-fill    lda fa + 1
+-       lda fa + 1
         sta TL,x
         lda fa + 2
         sta TH,x
-        lda fa
+        jsr onward
+        inx
+        dey
+        bne -
+        rts
+
+onward  lda fa
         clc
         adc fk
         sta fa
@@ -307,16 +471,20 @@ fill    lda fa + 1
         lda fa + 2
         adc fk + 2
         sta fa + 2
-        inx
-        dey
-        bne fill
+        lda fa + 3
+        adc fk + 3
+        sta fa + 3
         rts
 
-sign    lda kk + 1
+factor  lda kk
+        sta fk
+        lda kk + 1
+        sta fk + 1
         ora #$7f
         bmi +
         lda #0
 +       sta fk + 2
+        sta fk + 3
         rts
 
 clear24 lda #0
@@ -377,22 +545,20 @@ pillar  lda PA_PX
         lsr
         lsr
         lsr
-        ora #16
         sta ax
         lda PA_PX
         and #15
-        ora #32
+        ora #16
         sta bx
         lda PA_PZ
         lsr
         lsr
         lsr
         lsr
-        ora #16
         sta az
         lda PA_PZ
         and #15
-        ora #32
+        ora #16
         sta bz
         lda #0
         sec
@@ -401,17 +567,21 @@ pillar  lda PA_PX
         lda #0
         sbc wd + 1
         sta dep + 1
-        #add16 dep, 0, fx
         #add16 dep, 0, ax
         #add16 dep, 0, bx
-        #add16 dep, 48, fz
-        #add16 dep, 48, az
-        #add16 dep, 48, bz
+        #add16 dep, 32, az
+        #add16 dep, 32, bz
+        #ext24 dep
+        #add24 dep, SL, fx
+        #add24 dep, KL, fz
+        lda dep + 2             ; behind the player or more than 4096 units away
+        bne pi_out
         lda dep + 1
-        bmi pi_out              ; behind the player
+        cmp #FAR
+        bcs pi_out
         cmp #2
         bcs +
-pi_out  rts                     ; too close
+pi_out  rts                     ; too close, or hidden in the mist
 +       sta fd
         lda #0
         sec
@@ -420,13 +590,25 @@ pi_out  rts                     ; too close
         lda #0
         sbc wl + 1
         sta lat + 1
-        #add16 lat, 48, fx
-        #add16 lat, 48, ax
-        #add16 lat, 48, bx
-        #sub16 lat, 0, fz
+        #add16 lat, 32, ax
+        #add16 lat, 32, bx
         #sub16 lat, 0, az
         #sub16 lat, 0, bz
-        lda fd                  ; far outside at the side: |lat| > depth / 2 + depth / 8 + 5
+        #ext24 lat
+        #add24 lat, KL, fx
+        #sub24 lat, SL, fz
+        lda #0
+        sta nn
+        lda dep + 1
+        bpl +
+        dec nn                  ; more than 2048 units: both / 2, so that they fit 16 bits
+        lsr dep + 1
+        ror dep
+        lda lat + 2
+        lsr
+        ror lat + 1
+        ror lat
++       lda dep + 1             ; far outside at the side: |lat| > depth / 2 + depth / 8 + 5
         lsr
         sta t24
         lsr
@@ -435,7 +617,7 @@ pi_out  rts                     ; too close
         adc t24
         adc #5
         sta t24
-        lda lat + 1
+        lda lat + 1             ; (the choice of the cells keeps it in 16 bits)
         bpl +
         eor #$ff
 +       cmp t24
@@ -443,9 +625,7 @@ pi_out  rts                     ; too close
         bcc +
         rts
 +
-        lda #0                  ; depth into 8192..16383
-        sta nn
-        lda dep + 1
+        lda dep + 1             ; depth into 8192..16383
         cmp #64
         bcc pi_up
         jsr halve
@@ -544,7 +724,7 @@ pi_rcp  lda dep + 1             ; 1 / depth
         sta rr + 1
 
         lda lat + 1             ; c8 = lat * r / 65536
-        sta cutoff              ; (its sign)
+        sta sgn
         bpl +
         lda #0
         sec
@@ -588,7 +768,7 @@ pi_rcp  lda dep + 1             ; 1 / depth
         lda MUL_HI
         adc #0
         sta c8 + 1
-        bit cutoff
+        bit sgn
         bpl +
         lda #0
         sec
@@ -659,9 +839,6 @@ pi_rcp  lda dep + 1             ; 1 / depth
         bmi pi_no
         ora rgt
         beq pi_no
-        lda #0
-        sta cutoff
-        sta cutoff + 1
         ldx found
         cpx #MAXF
         bcs pi_no
@@ -673,13 +850,6 @@ pi_rcp  lda dep + 1             ; 1 / depth
         bcc pi_left
 pi_no   rts
 pi_cut  lda #0
-        sec
-        sbc lft
-        sta cutoff
-        lda #0
-        sbc lft + 1
-        sta cutoff + 1
-        lda #0
 pi_left sta FL,x
         lda rgt + 1
         bne +
@@ -690,8 +860,18 @@ pi_left sta FL,x
 pi_rig  sec
         sbc #1
         sta FR,x
+        lda lft
+        sta FUL,x
+        lda lft + 1
+        sta FUH,x
+        lda wid
+        sta FWL,x
+        lda wid + 1
+        sta FWH,x
 
-        lda hw                  ; half height (hw + 1) / 2, at most 72
+        lda #0                  ; half height (hw + 1) / 2, at most 72
+        sta FE,x
+        lda hw
         clc
         adc #1
         sta t24
@@ -702,13 +882,16 @@ pi_rig  sec
         lda t24
         ror
         cmp #72
-        bcc pi_half
+        bcs +
+        sta FH,x
+        ldy hw                  ; the middle of a round pillar is nearer than its sides
+        lda EXTT,y
+        sta FE,x
+        jmp pi_fog
 +       lda #72
-pi_half sta FH,x
-        lda cutoff              ; the dots stick to the pillar
-        and #3
-        ldy fd
-        ora FOGT,y
+        sta FH,x
+pi_fog  ldy fd
+        lda FOGT,y
         sta FB,x
         ldy wid                 ; shades a pixel
         lda wid + 1
@@ -717,18 +900,6 @@ pi_half sta FH,x
         jmp pi_step
 +       lda STEPT,y
 pi_step sta FS,x
-        sta MUL_A
-        lda cutoff
-        sta MUL_B
-        jsr mul_u8
-        lda MUL_LO
-        sta F0,x
-        lda MUL_HI
-        ldy cutoff + 1
-        beq +
-        clc
-        adc FS,x
-+       sta F1,x
         lda hw
         sta FKL,x
         lda hw + 1

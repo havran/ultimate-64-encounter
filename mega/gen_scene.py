@@ -7,16 +7,17 @@ sun, stars) and scene_math.bin (tables of the projection in mega/field.asm) besi
 come from tools/view_ref.py, the reference of the normal game.
 
 The display shows 160 x 144 pixels, every one in any of the 16 colours. A picture is not stored:
-  * a "pattern" is one line of 160 colour numbers (0..127); all plain lines between two pillar tops are the
-    same, so a picture has one pattern per pillar and an empty one, and one for each of the 34 lines
-    that show something in the sky;
+  * a "pattern" is one line of 160 colour numbers (0..127); plain lines are the same until a pillar gets wider
+    or a new one begins, so a picture has some 20 of them, and one for each of the 34 lines that show
+    something in the sky;
   * every screen line has its own table of 128 colours.
 Colour number = 4 * material + dot class (0..3). Materials: 0 sky / ground, 1.. pillars (1 + fog * SHADES +
 shade), then hills (lit, dark), clouds (top, bottom), sun / moon, stars.
 Everything but the pillars has plain colours. A mood gives the pillar materials two colours and the share of
 the second in 1/16 (4 x 4 ordered dither); the C64 makes the line tables from that. The dots of a pillar
 stick to it.
-A pillar must look solid: it never has a colour of the sky, ground or hills, and its dots mix only colours
+Mist lies on the horizon, in plain lines, thinner and thinner on the ground; the hills rise behind it, and
+pillars fade to nearly its colour before they end. A pillar must look solid: it never has a colour of the sky, ground, mist or hills, and its dots mix only colours
 that are close to each other (checked in main).
 The sky's things lie on a ring of 1024 pixels, TURN pixels a heading; the clouds also drift.
 """
@@ -34,8 +35,11 @@ import view_ref as v  # noqa: E402
 LINES, HALF, WIDTH = 144, 72, 160
 FOGS, SHADES = 5, 5
 START = (0x80, 0x80, 0, 0x80, 0x80, 0, 0, 0)     # X high, low, fraction, Z the same, heading, its fraction
-FOG_FROM, FOG_TO = 18.0, 125.0            # depth (16 units) of the first and the full fog
-MAXN = 16
+FAR = 112                                 # pillars are in view up to here: 7 cells
+FOG_FROM, FOG_TO = 34.0, 112.0            # depth (16 units) of the first and the full fog
+RADIUS = 9                                # cells to look at for that, also at the screen's sides
+WIN = [int(math.sqrt((RADIUS + 1) ** 2 - 1 - b * b)) for b in range(RADIUS + 1)]
+MAXN, MAXP = 48, 46                       # most pillars, most patterns of them (the C64's room)
 TURN, RING = 4, 1024                      # the pillars move 3.5 (middle) to 4.2 pixels a heading
 # the Ultimate's default colours
 PAL = [0x000000, 0xf7f7f7, 0x8d2f34, 0x6ad4cd, 0x9835a4, 0x4cb442, 0x2c29b1, 0xefef5d,
@@ -44,26 +48,29 @@ RGB = [((c >> 16) & 255, (c >> 8) & 255, c & 255) for c in PAL]
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
 # Four moods in palette numbers: sky, ground, hills (lit, dark), clouds (top, bottom), sun or moon, stars
-# (0: none); a pillar's dark and light side in RGB and the colours it is made of.
+# (0: none); mist and where it gets thin on the
+# ground; a pillar's dark and light side in RGB and the colours it is made of.
 MOODS = [
-    dict(name="day", sky=14, ground=5, hills=(8, 9), clouds=(1, 15), sun=7, stars=0,
+    dict(name="day", sky=14, ground=5, mist=3, haze=13, hills=(8, 9), clouds=(1, 15), sun=7, stars=0,
          pillar=(0x080808, 0xe0e0e0), use=[0, 11, 12, 15, 1]),
-    dict(name="sunset", sky=10, ground=9, hills=(4, 6), clouds=(8, 2), sun=7, stars=0,
+    dict(name="sunset", sky=10, ground=9, mist=4, haze=11, hills=(6, 0), clouds=(8, 2), sun=7, stars=0,
          pillar=(0x100000, 0xe8c080), use=[0, 2, 8, 7]),
-    dict(name="night", sky=6, ground=0, hills=(0, 0), clouds=(14, 4), sun=1, stars=1,
+    dict(name="night", sky=6, ground=0, mist=14, haze=6, hills=(0, 0), clouds=(14, 4), sun=1, stars=1,
          pillar=(0x404040, 0xc0c0c0), use=[11, 12, 15]),
-    dict(name="dawn", sky=3, ground=13, hills=(14, 6), clouds=(1, 10), sun=7, stars=0,
+    dict(name="dawn", sky=3, ground=13, mist=14, haze=3, hills=(4, 6), clouds=(1, 10), sun=7, stars=0,
          pillar=(0x101010, 0xf0e8e0), use=[0, 11, 12, 15, 1]),
 ]
 CLOSE = 50000                             # the largest colour distance of two colours dotted on a pillar
 HILL, CLOUD, SUN, STAR = (4 * (1 + FOGS * SHADES + i) for i in (0, 2, 4, 5))
-FOG_MAX = .5                              # how much of the mean of sky and ground the farthest pillar takes
+FOG_MAX = .85                             # how much of the mist's colour the farthest pillar takes
 
 # the lines of the sky that have a pattern of their own
-HILLS = 12                                # highest hill, lines 60..71
+MIST = 6                                  # lines of mist above the horizon
+THIN = "MMMMHMHHHHGHHGGH"                # below it: mist, haze, ground
+HILLS = 12                                # highest hill, from the mist up: lines 54..65
 BAND = 16                                 # clouds and sun, from line 10
 BANDTOP = 10
-STARLINES = (3, 6, 31, 37, 43, 49)        # more lines with stars
+STARLINES = (3, 6, 29, 33, 38, 43)        # more lines with stars
 SKYLINES = tuple(range(BANDTOP, BANDTOP + BAND)) + STARLINES
 
 
@@ -154,13 +161,13 @@ def best(rgb, use):
 
 
 def behind(m):
-    """The colours of sky, ground and hills."""
-    return {m["sky"], m["ground"]} | set(m["hills"])
+    """The colours of sky, ground, mist and hills."""
+    return {m["sky"], m["ground"], m["mist"], m["haze"]} | set(m["hills"])
 
 
 def materials(m):
     """[(pair, share)] of the pillars in mood m."""
-    back = mix(RGB[m["sky"]], RGB[m["ground"]], .5)
+    back = RGB[m["mist"]]
     dark, light = map(unpack, m["pillar"])
     use = frozenset(m["use"]) - behind(m)
     return [best(mix(mix(dark, light, s / (SHADES - 1)), back, f / (FOGS - 1) * FOG_MAX), use)
@@ -168,10 +175,17 @@ def materials(m):
 
 
 def record(m):
-    """Mood m for the C64, 64 bytes: pairs, shares, hills, clouds, sun, stars, sky, ground."""
+    """Mood m for the C64, 64 bytes: pairs, shares, hills, clouds, sun, stars, sky, ground, mist, haze."""
     mats = materials(m)
     return bytes([p for p, _ in mats] + [n for _, n in mats] + list(m["hills"] + m["clouds"])
-                 + [m["sun"], m["stars"], m["sky"], m["ground"]]).ljust(64, b"\0")
+                 + [m["sun"], m["stars"], m["sky"], m["ground"], m["mist"], m["haze"]]).ljust(64, b"\0")
+
+
+def kind(y):
+    """What is behind everything in line y: 0 sky, 1 ground, 2 mist, 3 haze."""
+    if y < HALF:
+        return 2 if y >= HALF - MIST else 0
+    return {"G": 1, "M": 2, "H": 3}[THIN[y - HALF]] if y - HALF < len(THIN) else 1
 
 
 def table(k):
@@ -179,7 +193,7 @@ def table(k):
     m, t = MOODS[k], bytearray()
     mats = materials(m)
     for y in range(LINES):
-        back = m["sky"] if y < HALF else m["ground"]
+        back = m[("sky", "ground", "mist", "haze")[kind(y)]]
         t += bytes([back] * 4)
         for pair, share in mats:
             t += bytes((pair >> 4 if share > BAYER[y & 3][x] else pair & 15) for x in range(4))
@@ -192,64 +206,135 @@ def fog_of(d):
     return min(FOGS - 1, max(0, int((d - FOG_FROM) / (FOG_TO - FOG_FROM) * FOGS)))
 
 
-def draw_list(state):
-    """[(left, right, half, colour number of the darkest shade + first dot class, step, start)], far to near."""
+def project(depth, lat, hf):
+    """v.project_dl for up to 4096 units (there 2048): (left, width, hw, depth / 256) or None."""
+    if not 512 <= depth < 256 * FAR:
+        return None
+    d, n = depth >> 8, 0
+    if d >= 128:
+        depth, lat, n = depth >> 1, lat >> 1, -1
+    near = depth >> 8
+    if (lat >> 8 if lat >= 0 else ~(lat >> 8)) > (near >> 1) + (near >> 3) + 5:
+        return None
+    if near >= 64:
+        depth, lat, n = depth >> 1, lat >> 1, n - 1
+    while depth < 8192:
+        depth, lat, n = depth << 1, lat << 1, n + 1
+    t = v.rot_g(hf)
+    if t:
+        m, side = depth >> 7, max(-77, min(77, lat >> 8))
+        depth, lat = depth + v.rd(side + t) - v.rd(side - t), lat - v.rq(m + t) + v.rq(m - t)
+        if depth >= 16384:
+            depth, lat, n = depth >> 1, lat >> 1, n - 1
+        elif depth < 8192:
+            if n == 4:
+                return None
+            depth, lat, n = depth << 1, lat << 1, n + 1
+    r = v.RCP[(depth >> 5) & 255]
+    hi, lo = abs(lat) >> 8, abs(lat) & 255
+    c8 = hi * (r >> 8) + ((hi * (r & 255) + lo * (r >> 8) + 128) >> 8)
+    hw = (r * 5) >> (9 - n)
+    c8 = 644 + (c8 if lat >= 0 else -c8)
+    return (c8 - hw) >> 3, ((c8 + hw) >> 3) - ((c8 - hw) >> 3), hw, d
+
+
+def in_sight(state):
+    """The cells that can have a visible pillar, as the C64 picks them (1/64 unit, rounded down)."""
+    pxh, pxl, pxf, pzh, pzl, pzf, h, hf = state
+    s16, c16 = v.SIN16[h], v.SIN16[h + 64]
+    wd, wl = v.player_terms(pxl, pxf, pzl, pzf, h)
+    mid_d, mid_l = ((16 * s16) >> 8) + ((16 * c16) >> 8) - wd, ((16 * c16) >> 8) - ((16 * s16) >> 8) - wl
+    for rz in range(-RADIUS, RADIUS + 1):
+        row_d, row_l = (((32 * rz * c16) >> 8) + mid_d >> 10) + 3, mid_l - ((32 * rz * s16) >> 8) >> 10
+        for rx in range(-WIN[abs(rz)], WIN[abs(rz)] + 1):
+            if (pxh + pzh + rx + rz) & 1:
+                continue
+            d, side = ((32 * rx * s16) >> 18) + row_d, ((32 * rx * c16) >> 18) + row_l
+            if d >= 0 and (side if side >= 0 else ~side) <= limit(d):
+                yield rx, rz
+
+
+def limit(d):
+    return min(127, (d >> 1) + (d >> 3) + 8)
+
+
+def draw_list(state, cells=None):
+    """[(hw, left, width, half, extra, colour number of the darkest shade, step)], far to near; left may be off the
+    screen, half is the height at the sides, extra what the middle is higher."""
     pxh, pxl, pxf, pzh, pzl, pzf, heading, hf = state
-    R, res = 7, []
-    for rz in range(2 * R + 1):
-        w = v.WIN_W[R][abs(rz - R)]
-        for rx in range(R - w, R + w + 1):
-            p = v.pillar_at((pxh - R + rx) & 255, (pzh - R + rz) & 255)
-            if p is None:
-                continue
-            q = v.project(rx - R, rz - R, p[0], p[1], pxl, pxf, pzl, pzf, heading, hf)
-            if q is None or q[1] < 0 or q[0] > WIDTH - 1:
-                continue
-            left, right, half, d, _, width8 = q[:6]
-            off, step = max(0, -left), step_of(right - left + 1)
-            res.append((width8, max(left, 0), min(right, WIDTH - 1), half, 4 * (1 + fog_of(d) * SHADES) + (off & 3), step, off * step))
+    wd, wl = v.player_terms(pxl, pxf, pzl, pzf, heading)
+    res = []
+    for rx, rz in cells or in_sight(state):
+        p = v.pillar_at((pxh + rx) & 255, (pzh + rz) & 255)
+        if p is None:
+            continue
+        pd, pl = v.pillar_terms(rx, rz, p[0], p[1], heading)
+        q = project(pd - wd, pl - wl, hf)
+        if q is None or q[0] + q[1] <= 0 or q[0] >= WIDTH:
+            continue
+        left, width, hw, d = q
+        half = min(HALF, (hw + 1) >> 1)
+        res.append((hw, left, width, half, extra_of(hw) if half < HALF else 0, 4 * (1 + fog_of(d) * SHADES), step_of(width)))
     res.sort(key=lambda e: e[0])
-    return [e[1:] for e in res[-MAXN:]]
+    return res
+
+
+def extra_of(hw):
+    """The near side of a round pillar is nearer than its middle: rows its top rises (and its bottom falls)."""
+    w = hw / 4
+    return int(w * w / (140 - w / 2) + .5)
+
+
+def inset(extra, k):
+    """The part of the width / 256 that row k (1..extra) above the sides is narrower at each side."""
+    return int(128 * (1 - math.sqrt(1 - ((k - .5) / extra) ** 2)) + .5) if 0 < k <= extra else 0
 
 
 def step_of(width):
     return min(255, SHADES * 256 // max(1, width))
 
 
+def first_shade(width):
+    """Narrow pillars begin later, so that they show their middle shades (1/256 shade)."""
+    return {1: 640, 2: 512, 3: 300, 4: 128}.get(width, 0)
+
+
+def span(e, level):
+    """The pixels of pillar e in the line `level` above the horizon, or None."""
+    hw, left, width, half, extra, base, step = e
+    if level > half + extra:
+        return None
+    cut = (width & 255) * inset(extra, level - half) >> 8 if level > half else 0
+    a, b = max(0, left + cut), min(WIDTH - 1, left + width - 1 - cut)
+    return (a, b) if a <= b else None
+
+
 def patterns(dl):
-    """As the C64 does it: (patterns, pattern number of every line)."""
-    pats = []
-    for j in range(len(dl)):
+    """(pattern of every level 1..72 above the horizon, how many different ones)."""
+    rows, kinds = {}, 1
+    for level in range(HALF, 0, -1):
         row = [x & 3 for x in range(WIDTH)]
-        for left, right, half, base, step, start in dl:
-            if half < dl[j][2]:
-                continue
-            acc = start
-            for x in range(left, right + 1):
-                row[x] = (base & 252) + 4 * min(SHADES - 1, acc >> 8) + (x - left + base & 3)
-                acc += step
-        pats.append(row)
-    pats.append([x & 3 for x in range(WIDTH)])
-    lev = {e[2]: j for j, e in enumerate(dl)}
-    number, cur = [0] * LINES, len(dl)
-    for k in range(HALF, 0, -1):
-        cur = lev.get(k, cur)
-        number[HALF - k] = number[HALF - 1 + k] = cur
-    return pats, number
+        for e in dl:
+            s = span(e, level)
+            for x in range(s[0], s[1] + 1) if s else ():
+                row[x] = e[5] + 4 * min(SHADES - 1, (x - e[1]) * e[6] + first_shade(e[2]) >> 8) + (x - e[1] & 3)
+        rows[level] = row
+        kinds += any(level <= min(HALF, e[3] + e[4]) and level >= e[3] for e in dl)
+    return rows, kinds
 
 
 def picture(state, tab, drift=0):
     """The colour of every pixel; tab = table(mood)."""
-    pats, number = patterns(draw_list(state))
-    lines = [pats[n] for n in number]
+    rows = patterns(draw_list(state))[0]
+    lines = [rows[HALF - y if y < HALF else y - HALF + 1] for y in range(LINES)]
     view = TURN * state[6] + state[7] * TURN // 256
     for h in range(1, HILLS + 1):
-        row = lines[HALF - h][:]
+        row = lines[HALF - MIST - h][:]
         for x in range(WIDTH):
             v = SKY[0][(view + x) % RING]
             if row[x] < 4 and (v & 127) >= h:
                 row[x] = HILL + (4 if v & 128 else 0)
-        lines[HALF - h] = row
+        lines[HALF - MIST - h] = row
     for y, things in zip(SKYLINES, SKY[1]):
         row = lines[y][:]
         for x0, width, colour, drifts in things:
@@ -296,7 +381,11 @@ def main(argv):
         f.write(day)
     words = [v.RCP, [v.rq(i) for i in range(256)], [v.rd(v.s8(i)) for i in range(256)]]
     maths = b"".join(bytes(w & 255 for w in t) + bytes(w >> 8 for w in t) for t in words)
-    maths += bytes(map(step_of, range(512))) + bytes(4 * (1 + fog_of(d) * SHADES) for d in range(128))
+    maths += bytes(map(step_of, range(512))) + bytes(4 * (1 + fog_of(d) * SHADES) for d in range(256))
+    maths += bytes(map(limit, range(128))) + bytes(map(extra_of, range(144)))
+    maths += bytes(inset(e, k) for e in range(16) for k in range(16))
+    maths += bytes(first_shade(w) & 255 for w in range(5)) + bytes(first_shade(w) >> 8 for w in range(5))
+    assert max(map(extra_of, range(144))) < 16
     with open(os.path.join(HERE, "scene_math.bin"), "wb") as f:
         f.write(maths)
     print("sky things", 3 * len(SKYLINES) + len(things), "widest", max(t[1] for r in SKY[1] for t in r), "maths", len(maths))

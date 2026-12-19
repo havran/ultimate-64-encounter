@@ -3,10 +3,11 @@
 ;
 ; The CPU writes the border colour in step with the raster beam. The lock to the raster, the delay
 ; macros and the 63 cycles for 8 hires pixels come from our own c64hover (mega/hires.asm, MIT).
-; New here: no picture is stored. A line is one of some 50 patterns of 160 colour numbers, and
+; New here: no picture is stored. A line is one of some 60 patterns of 160 colour numbers, and
 ; every line has its own table of 128 colours (see gen_scene.py). The patterns of the next picture
-; are built while the beam is outside the picture: one for each pillar and an empty one, then copies of
-; them with hills, clouds, sun and stars for the 34 lines that show some.
+; are built while the beam is outside the picture, from the top down to the horizon: a new one where a
+; pillar begins or gets wider (their tops are round), then copies of them with hills, clouds, sun and stars
+; for the 34 lines that show some.
 ;
 ; There are four moods, meant for different kinds of levels: day, sunset, night, dawn.
 ;
@@ -32,16 +33,12 @@ vec     = $66           ; 2
 heading = $68           ; 0..255, the fraction is in HEAD_F
 manual  = $69           ; not 0: the joystick has been used
 oldjoy  = $6a
-n       = $6b           ; pillars in the list
-j       = $6c           ; pattern being built
 src     = $6e           ; 2
 dst     = $70           ; 2
 acc     = $73           ; 2: shade position, 8.8
 step    = $75
 base    = $76
-right   = $77
 tmp     = $78
-cur     = $79
 ntsc    = $7a           ; 0 PAL, 1 NTSC
 frames  = $7b           ; 2: pictures shown
 work    = $7d           ; 2: raster line at which the next picture was ready (largest since up / down was pressed)
@@ -69,6 +66,19 @@ place   = $a0           ; 2: where one starts on the screen
 stop    = $a2           ; ... and the first pixel behind it
 colour  = $a3
 npp     = $a4           ; 2: dot classes, so that Y = x gives the pillar's own place
+level   = $02           ; line above the horizon, 72..1
+pil     = $03           ; pillar being drawn
+nxt     = $04           ; the next one that changes in this line
+page    = $05           ; number of the pattern
+rank    = $06           ; place of the pillar in the order + 1
+sa      = $07           ; first and last pixel of it in this line
+sb      = $08
+segs    = $09           ; ... and of the piece to draw
+sege    = $0a
+ulft    = $0b           ; 2: its left pixel, also outside the screen
+narrow  = $0d           ; pixels missing at each side
+uu      = $0e           ; the player's place within 16 units, 1/16 unit
+vv      = $0f
 joy     = $a6           ; the joystick for the game's code, 0 = pressed
 ticks   = $a7           ; frames to the one without a step (NTSC)
 oldkey  = $d6           ; SPACE the last time: 0 pressed
@@ -83,9 +93,10 @@ MOODS   = 4
 MATS    = 25            ; pillar materials
 HILL    = 4 * (1 + MATS) ; colour numbers behind those: hills lit, dark, clouds, sun, stars
 STARS   = 2 * MATS + 5  ; places in the record of a mood (pairs, shares, hills .. sun, then these)
-SKY     = 2 * MATS + 6
+SKY     = 2 * MATS + 6  ; sky, ground, mist, haze
 KEYLEN  = 64
 HILLS   = 12            ; lines with hills
+MIST    = 6             ; lines of mist between them and the horizon
 ROWS    = 22            ; lines with clouds, sun, stars
 
 TABLES  = $2000         ; the colours of every line, 128 bytes each
@@ -93,17 +104,11 @@ SKYP    = $6800         ; the patterns of lines with clouds, sun, stars, a page 
 DAY     = $8000
 SKYDATA = DAY + MOODS * KEYLEN   ; a page boundary: hills, ring of 1024 + 160
 THINGS  = SKYDATA + $500 ; low, high bytes of the lists (from here), the lines, the lists
-EL      = $cd00         ; the list of the picture being built, 16 bytes a field
-ER      = $cd10
-EH      = $cd20
-EB      = $cd30
-ES      = $cd40
-EA0     = $cd50
-EA1     = $cd60
-LEVEL   = $ce00         ; half height -> pattern
+HEADL   = $cd00         ; line above the horizon -> first pillar that changes there, $ff none
 PATNO   = $cf00         ; page of the pattern of every line
-PATS    = $e000         ; at most 17 patterns of pillars, a page each
-HILLP   = $f100         ; the patterns of the lines with hills, from the horizon up
+HILLP   = $a800         ; the patterns of the lines with hills, from the horizon up
+MAXP    = 46            ; patterns of pillars, pages: pgs
+EMPTY   = $e000         ; the first one: nothing but sky or ground
 
 ; exactly \1 cycles (11 .. 1786), X = 0 afterwards
 delay   .macro
@@ -194,12 +199,16 @@ start   sei
         sta w + 1
         .next
 +
-        lda #$8f                ; the Ultimate's 64 MHz
-        sta $d031
-        lda #1
-        sta $d030
+        jsr lead                ; a text screen until the Ultimate runs at 64 MHz
         jsr mul_init
         jsr world_init
+        ldx #159
+-       txa
+        and #3
+        sta EMPTY,x
+        dex
+        cpx #$ff
+        bne -
         jsr newmood
         jsr field
         jsr build
@@ -354,7 +363,11 @@ ct_tick lda ntsc                ; 50 steps a second: five in six frames on NTSC
         lda #5
         sta ticks
         rts
-+       jmp update_player
++       jsr update_player       ; twice the normal game's speed: two steps, each with its collisions,
+        lda joy                 ; but the turn only once
+        ora #$0c
+        sta joy
+        jmp update_player
 
 ; ------------------------------------------------------------ the clouds
 drifting lda stopped
@@ -402,12 +415,9 @@ gl_line ldx gl
         lda bayer + b,x
         sta thr + b
         .next
-        ldy #SKY
-        lda gl
-        cmp #HALF
-        bcc +
-        iny                     ; the ground
-+       lda (kp),y
+        ldx gl
+        ldy kinds,x
+        lda (kp),y
         sta back
         ldy #0
         jsr same4
@@ -448,6 +458,12 @@ same4   .for b = 0, b < 4, b += 1
         .next
         rts
 
+kinds   .fill HALF - MIST, SKY          ; what is behind everything: sky, mist, haze, ground
+        .fill MIST, SKY + 2
+        .for c in "MMMMHMHHHHGHHGGH"    ; (THIN in gen_scene.py)
+        .byte SKY + (c == "M" ? 2 : c == "H" ? 3 : 1)
+        .next
+        .fill kinds + LINES - *, SKY + 1
 bayer   .byte 1, 9, 3, 11, 13, 5, 15, 7, 4, 12, 2, 10, 16, 8, 14, 6
 
 ; the four colours of material Y
@@ -474,111 +490,294 @@ put4    lda (kp),y
         rts
 
 ; ------------------------------------------------------------ patterns of the next picture
-build
-        lda #0
-        sta dst
-        sta src
-; a pattern is the one of the next nearer pillar with this pillar behind it, so begin with the empty one
-        lda n
-        sta j
-        clc
-        adc #>PATS
-        sta dst + 1
-        ldy #0
--       tya
-        and #3
-        sta (dst),y
-        iny
-        cpy #160
-        bne -
-bd_pat  ldx j
-        beq bd_lines
-        lda dst + 1
-        sta src + 1
-        dec dst + 1
+build   ldx #HALF
+        lda #$ff
+-       sta HEADL,x
         dex
-        stx j
-        ldy #159
--       lda (src),y
-        sta (dst),y
-        dey
-        cpy #$ff
         bne -
-        lda EA0,x
-        sta acc
-        lda EA1,x
-        sta acc + 1
-        lda ES,x
-        sta step
-        lda EB,x                ; the first dot class is in bits 0 and 1
-        and #$fc
-        sta base
-        eor EB,x
+        ldx #160
+        lda #0
+-       sta OWN - 1,x
+        dex
+        bne -
+        ldy #0                  ; every pillar into the list of the line where its top is
+bd_in   cpy found
+        beq bd_go
+        ldx ORD,y
+        iny
+        tya
+        sta FRANK,x
+        sty tmp
+        lda #$ff
+        sta CURL,x
+        lda FH,x
+        clc
+        adc FE,x
+        cmp #HALF + 1
+        bcc +
+        lda #HALF
++       tay
+        lda HEADL,y
+        sta NEXT,x
+        txa
+        sta HEADL,y
+        ldy tmp
+        jmp bd_in
+bd_go   lda #0
+        sta src
+        sta dst
+        sta page
+        lda #HALF
+        sta level
+bd_lev  ldx level
+        lda HEADL,x
+        bmi bd_same
+        sta pil
+        ldx page                ; something changes: a new pattern from the one above
+        cpx #MAXP - 1
+        bcs bd_one              ; (no room: it changes a line too early)
+        lda pgs,x
+        sta src + 1
+        inx
+        stx page
+        lda pgs,x
+        sta dst + 1
+        jsr copy160
+bd_one  ldx pil
+        lda NEXT,x
+        sta nxt
+        jsr draw
+        ldx pil
+        lda level
+        cmp FH,x
+        beq bd_nx
+        bcc bd_nx
+        tay                     ; still in its round top: again in the next line
+        dey
+        lda HEADL,y
+        sta NEXT,x
+        txa
+        sta HEADL,y
+bd_nx   lda nxt
+        sta pil
+        bpl bd_one
+bd_same lda #HALF
         sec
-        sbc EL,x                ; the dots stick to the pillar: class number = x - left + first
+        sbc level
+        tay
+        ldx page
+        lda pgs,x
+        sta PATNO,y
+        ldx level
+        sta PATNO + HALF - 1,x
+        dec level
+        bne bd_lev
+        jmp skies
+
+pgs     .for b = $e0, b < $100, b += 1
+        .byte b
+        .next
+        .for b = $b8, b < $c6, b += 1
+        .byte b
+        .next
+        .cerror * - pgs != MAXP, "another number of pages"
+
+; pillar X in line `level`: what it has more than in the line above
+draw    lda FRANK,x
+        sta rank
+        lda FS,x
+        sta step
+        lda FB,x
+        sta base
+        lda FUL,x
+        sta ulft
+        lda FUH,x
+        sta ulft + 1
+        lda #0                  ; the dots stick to the pillar: class = x - left
+        sec
+        sbc ulft
+        and #3
         sta npp
         lda #>classes
-        sbc #0
         sta npp + 1
-        lda ER,x
-        sta right
-        ldy EL,x
-bd_px   lda (dst),y
-        cmp #4
-        bcs +                   ; a nearer one is here
+        lda level
+        sec
+        sbc FH,x
+        bne dr_top
+        lda FL,x
+        sta sa
+        lda FR,x
+        sta sb
+        jmp dr_have
+dr_top  sta tmp                 ; in the round top
+        lda FE,x
+        asl
+        asl
+        asl
+        asl
+        ora tmp
+        tay
+        lda INST,y
+        sta MUL_A
+        lda FWL,x
+        sta MUL_B
+        jsr mul_u8
+        lda MUL_HI
+        sta narrow
+        lda ulft
+        clc
+        adc narrow
+        sta sa
+        lda ulft + 1
+        adc #0
+        bmi dr_l0
+        bne dr_no
+        lda sa
+        cmp #160
+        bcs dr_no
+        bcc dr_r
+dr_l0   lda #0
+        sta sa
+dr_r    lda ulft
+        clc
+        adc FWL,x
+        sta sb
+        lda ulft + 1
+        adc FWH,x
+        sta tmp
+        lda sb
+        clc
+        sbc narrow              ; (one more)
+        sta sb
+        lda tmp
+        sbc #0
+        bmi dr_no
+        bne dr_r159
+        lda sb
+        cmp #160
+        bcc dr_chk
+dr_r159 lda #159
+        sta sb
+dr_chk  lda sb
+        cmp sa
+        bcs dr_have
+dr_no   rts
+dr_have lda CURL,x
+        cmp #$ff
+        beq dr_all
+        sta sege                ; the piece at the left
+        lda sa
+        cmp sege
+        bcs +
+        sta segs
+        dec sege
+        jsr piece
++       ldx pil                 ; ... at the right
+        lda sb
+        cmp CURR,x
+        beq dr_end
+        bcc dr_end
+        sta sege
+        lda CURR,x
+        clc
+        adc #1
+        sta segs
+        jsr piece
+        jmp dr_end
+dr_all  lda sa
+        sta segs
+        lda sb
+        sta sege
+        jsr piece
+dr_end  ldx pil
+        lda sa
+        sta CURL,x
+        lda sb
+        sta CURR,x
+        rts
+
+; the pixels segs .. sege of pillar pil, where nothing nearer is
+piece   lda segs
+        sec
+        sbc ulft
+        sta MUL_A
+        lda #0
+        sbc ulft + 1
+        sta tmp
+        lda step
+        sta MUL_B
+        jsr mul_u8
+        lda MUL_LO
+        sta acc
+        lda MUL_HI
+        ldy tmp
+        beq +
+        clc
+        adc step
++       sta acc + 1
+        ldx pil
+        lda FWH,x
+        bne pc_go
+        ldy FWL,x
+        cpy #5
+        bcs pc_go
+        lda SHADEL,y            ; a narrow one shows its middle shades
+        clc
+        adc acc
+        sta acc
+        lda SHADEH,y
+        adc acc + 1
+        sta acc + 1
+pc_go   ldy segs
+pc_px   lda OWN,y
+        cmp rank
+        bcs pc_next
+        lda rank
+        sta OWN,y
         lda acc + 1
         cmp #4
-        bcc bd_sh
+        bcc +
         lda #4
-bd_sh   asl
++       asl
         asl
         adc base                ; (carry is clear)
         ora (npp),y
         sta (dst),y
-+       lda acc
+pc_next lda acc
         clc
         adc step
         sta acc
         bcc +
         inc acc + 1
-+       cpy right
-        beq bd_pat
-        iny
-        bne bd_px
-
-bd_lines                        ; which pattern every line shows
-        lda #$ff
-        ldx #HALF
--       sta LEVEL,x
-        dex
-        bne -
-        ldx n
++       cpy sege
         beq +
--       dex                     ; (of equally high ones the farthest counts: it has the others in it)
-        ldy EH,x
+        iny
+        bne pc_px
++       rts
+
+; 160 bytes from page src + 1 to page dst + 1
+copy160 lda src + 1
+        .for b = 0, b < 8, b += 1
+        sta cp_pair + 6 * b + 2
+        .next
+        lda dst + 1
+        .for b = 0, b < 8, b += 1
+        sta cp_pair + 6 * b + 5
+        .next
+        ldx #152
+cp_pair .for b = 0, b < 8, b += 1
+        lda $ff00 + b,x
+        sta $ff00 + b,x
+        .next
         txa
-        sta LEVEL,y
-        bne -
-+       lda n
-        sta cur
-        lda #0
-        sta tmp                 ; line in the upper half
-        ldx #HALF
-bd_ln   lda LEVEL,x
-        bmi +
-        sta cur
-+       lda cur
-        clc
-        adc #>PATS
-        ldy tmp
-        sta PATNO,y
-        sta PATNO + HALF - 1,x
-        inc tmp
-        dex
-        bne bd_ln
+        sec
+        sbc #8
+        tax
+        bcs cp_pair
+        rts
 
 ; ------------------------------------------------------------ copies with hills, clouds, sun, stars
-        lda HEAD_F              ; heading * 4 + fraction / 64
+skies   lda HEAD_F              ; heading * 4 + fraction / 64
         sta view
         lda heading
         sta view + 1
@@ -595,9 +794,9 @@ bd_ln   lda LEVEL,x
         clc
         adc #>SKYDATA
         sta hp + 1
-        lda #1                  ; lines above the horizon
+        lda #1                  ; lines above the mist
         sta row
-hl_row  lda #HALF
+hl_row  lda #HALF - MIST
         sec
         sbc row
         tax
@@ -608,30 +807,68 @@ hl_row  lda #HALF
         adc #>(HILLP - $100)
         sta dst + 1
         sta PATNO,x
-        ldy #159
-hl_px   lda (src),y
-        cmp #4
-        bcs hl_put              ; a pillar
-        lda (hp),y              ; height, bit 7: the dark side
-        and #$7f
-        cmp row
-        lda #0
-        bcc hl_put
-        lda (hp),y
-        asl
-        lda #HILL / 4
-        adc #0                  ; (carry: dark)
-        asl
-        asl
-hl_put  sta (dst),y
-        dey
-        cpy #$ff
-        bne hl_px
+        jsr copy160
         inc row
         lda row
         cmp #HILLS + 1
         bne hl_row
+        ldy #159                ; every column from its height down
+hl_col  lda (hp),y              ; height, bit 7: the dark side
+        asl
+        tax                     ; 2 * height
+        lda #HILL / 4
+        adc #0                  ; (carry: dark)
+        asl
+        asl
+        sta colour
+        lda OWN,y
+        bne hl_own
+        lda hl_free,x           ; no pillar here
+        sta vec
+        lda hl_free + 1,x
+        sta vec + 1
+        lda colour
+        jmp (vec)
+hl_own  stx tmp
+        tax
+        lda ORD - 1,x
+        tax
+        lda FH,x
+        cmp #MIST + HILLS
+        bcs hl_next             ; the pillar hides the hill
+        ldx tmp
+        lda hl_test,x
+        sta vec
+        lda hl_test + 1,x
+        sta vec + 1
+        jmp (vec)
+hl_plain
+        .for r = HILLS - 1, r >= 0, r -= 1
+        sta HILLP + 256 * r,y
+        .next
+hl_next dey
+        cpy #$ff
+        beq +
+        jmp hl_col
++       jmp hl_done
+hl_low  .for r = HILLS - 1, r >= 0, r -= 1
+        lda HILLP + 256 * r,y
+        cmp #4
+        bcs +
+        lda colour
+        sta HILLP + 256 * r,y
++
+        .next
+        jmp hl_next
+hl_free .for h = 0, h <= HILLS, h += 1
+        .word hl_plain + 3 * (HILLS - h)
+        .next
+hl_test .for h = 0, h <= HILLS, h += 1
+        .word hl_low + 12 * (HILLS - h)
+        .next
+        .cerror hl_next - hl_plain != 3 * HILLS || hl_free - hl_low != 12 * HILLS + 3, "another size"
 
+hl_done
         ldx #0
 sk_row  stx row
         ldy THINGS + 2 * ROWS,x ; the line
@@ -642,12 +879,8 @@ sk_row  stx row
         adc #>SKYP
         sta dst + 1
         sta PATNO,y
-        ldy #159
--       lda (src),y
-        sta (dst),y
-        dey
-        cpy #$ff
-        bne -
+        jsr copy160
+        ldx row
         lda THINGS,x
         sta tlist
         lda THINGS + ROWS,x
@@ -762,7 +995,7 @@ tabhi   .for y = 0, y < LINES, y += 1
         .align 256
 line
         .for b = 0, b < 160, b += 1
-        ldy PATS + b            ; 4     colour number (the page is patched)
+        ldy EMPTY + b           ; 4     colour number (the page is patched)
         lda (tab),y             ; 5     the line's colour
         sta $d020               ; 4
         .if (b & 3) == 3
@@ -786,6 +1019,9 @@ line_x  .cerror (>line_x) != (>*), "branch"
         jmp shown
 
         .cerror * > TABLES, "the code overlaps the tables"
+        * = TABLES              ; used once, before the tables are made
+        .include "lead.asm"
+        .cerror * > SKYP, "the first screen is too long"
         * = DAY
         .binary "scene_day.bin"
         .cerror (<DAY) != 0, "the moods must begin a page"
@@ -800,10 +1036,15 @@ RQH     = RCPL + 768
 RDL     = RCPL + 1024
 RDH     = RCPL + 1280
 STEPT   = RCPL + 1536           ; 512 widths
-FOGT    = RCPL + 2048           ; 128 distances
-        .cerror * != RCPL + 2176, "scene_math.bin has another size"
+FOGT    = RCPL + 2048           ; 256 distances
+LIMT    = RCPL + 2304           ; 128 distances
+EXTT    = RCPL + 2432           ; 144 half widths
+INST    = RCPL + 2576           ; 16 x 16: rows of the round top
+SHADEL  = RCPL + 2832           ; 5 widths
+SHADEH  = RCPL + 2837
+        .cerror * != RCPL + 2842, "scene_math.bin has another size"
         .include "field.asm"
 sin_table = sin_src
 hash_table = hash_src
 coll_recip = coll_src
-        .cerror * > SQ_LO, "the field overlaps the multiplication tables"
+        .cerror * > HILLP, "the field overlaps the patterns of the hills"
