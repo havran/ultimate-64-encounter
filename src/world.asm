@@ -47,11 +47,15 @@ BACK_SPEED = 8
 START_CELL = 128
 START_POS = START_CELL * 256 + 128
 
-; Pillar density: a cell holds a pillar when its hash byte is below
-; PILLAR_DENSITY. The hash table is a permutation, so exactly 73 of 256 values
-; qualify: 28.5% of the cells = 1 pillar per 3.5 cells (estimate target, the
-; whole-world count by tools/pillar_map.py is 18684 of 65536 cells).
-PILLAR_DENSITY = 73
+; Pillar density (M2.1): only the cells with cx + cz even may hold a pillar
+; (a checkerboard), so two pillars are never in edge-neighbouring cells; such a
+; cell holds one when its hash byte is below PILLAR_DENSITY (the hash table is
+; a permutation: exactly 104 of 256 values qualify). Whole world, computed
+; with the same hash in Python: 1 pillar per 4.9 cells; nearest-neighbour
+; distance median 349 units (262 before, with 73 and no checkerboard), minimum
+; 198. The player needs a centre distance above 2 * COLL_R = 192 to pass
+; between two pillars (src/collide.asm), so every gap is passable.
+PILLAR_DENSITY = 104
 
 ; Self-test output (SELFTEST = 1): PX bytes at $c410, PZ bytes at $c510, one
 ; per cell of the 16x16 area HT_X0..+15 / HT_Z0..+15, index
@@ -171,8 +175,13 @@ am_ext:
 ;   b = H[(H[cx] + cz) & 255]    pillar if b < PILLAR_DENSITY
 ;   d = H[(b + cx) & 255]        PX = 64 + (d & $7f)
 ;   e = H[(d + cz) & 255]        PZ = 64 + (e & $7f)
-; The start cell and its 8 neighbours are forced empty.
+; Only cells with cx + cz even can hold one (checkerboard, see
+; PILLAR_DENSITY). The start cell and its 8 neighbours are forced empty.
 pillar_at:
+    lda PA_CX
+    eor PA_CZ
+    lsr                 ; bit 0 of cx + cz -> carry
+    bcs pa_none         ; odd cell: never a pillar
     lda PA_CX
     sec
     sbc #START_CELL-1

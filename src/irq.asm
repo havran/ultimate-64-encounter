@@ -76,13 +76,32 @@ irq_horizon:
     sta $fffe
     lda #>irq_hud
     sta $ffff
+    lda view_d018           ; view screen, flipped charset (bottom half)
+    eor #D018_FLIP
+    sta ih_d018
     ldx #GROUND_COLOR
     lda #SPLIT_HORIZON-1
 ih_wait:
     cmp $d012
     bcs ih_wait
-    stx $d021
+    stx $d021               ; cycle 7-13 of line SPLIT_HORIZON (estimate)
+    ; The charset bits of $d018 act at the next g-access, so the write must
+    ; land after the last g-access of SPLIT_HORIZON (cycle 55) and before the
+    ; first of the next line (cycle 16): window cycle 56 of SPLIT_HORIZON to
+    ; cycle 11 of the line after (a badline: its c-accesses start at 15, the
+    ; CPU would stall on a read from cycle 12). Delay 2+44+4+4 = 54 cycles
+    ; after the $d021 write: write at cycle 61-67 (estimate), centre of the
+    ; window. The screen bits are unchanged (same view screen).
+    ldx #9
+ih_delay:
+    dex
+    bne ih_delay            ; 9 turns x 5 - 1 = 44 cycles
+    lda ih_d018
+    sta $d018
     jmp irq_done
+
+ih_d018:
+    .byte 0
 
 irq_hud:
     pha
@@ -99,6 +118,15 @@ iu_wait:
     cmp $d012
     bcs iu_wait
     stx $d021
+    ; $d018 (HUD screen, normal charset) in the same window as in irq_horizon:
+    ; after the last g-access of SPLIT_HUD (the last pixel line of view row 19,
+    ; drawn with the flipped charset) and before the first of the HUD row.
+    ; Delay 2+44+2+2+4 = 54 cycles after the $d021 write (estimate: cycle 61-67).
+    ldx #9
+iu_delay:
+    dex
+    bne iu_delay
+    nop
     lda #D018_HUD
     sta $d018
     inc frame_count

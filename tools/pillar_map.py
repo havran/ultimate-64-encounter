@@ -12,7 +12,7 @@ import re
 import sys
 
 START_CELL = 128
-PILLAR_DENSITY = 73  # keep in sync with src/world.asm
+PILLAR_DENSITY = 104  # keep in sync with src/world.asm
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 text = open(os.path.join(root, "src", "hashtab.inc")).read()
@@ -22,6 +22,8 @@ assert len(H) == 256
 
 def pillar_at(cx, cz):
     """Returns (px, pz) offsets inside the cell, or None for an empty cell."""
+    if (cx ^ cz) & 1:  # checkerboard: only cells with cx + cz even (M2.1)
+        return None
     if abs(cx - START_CELL) <= 1 and abs(cz - START_CELL) <= 1:
         return None
     b = H[(H[cx & 255] + cz) & 255]

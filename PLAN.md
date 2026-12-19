@@ -62,7 +62,9 @@ Game design: [docs/DESIGN.md](docs/DESIGN.md). Status words used below: **done**
 - Player position 16.8 fixed point X/Z, heading 8.8 (256 steps per turn). One cell = 256
   units; the world wraps at 64K units (256 x 256 cells), so the plain is endless.
 - Pillars come from a hashed grid (`pillar_at`: a cell holds 0 or 1 pillar at a jittered
-  position, about 1 cell in 3.5); the start cell and its neighbours are empty.
+  position); the start cell and its neighbours are empty. Since M2.1 only checkerboard cells
+  (cx + cz even) can hold one, with density 104/256 there: 1 pillar per 4.9 cells, nearest
+  neighbour median 349 units (was 262), minimum 198, so every gap is passable (needs 192).
 - Visible set: the pillars of the 9 x 9 cells around the player, cached and rescanned only on
   a cell crossing (in a pass of its own); depth and lateral from per-heading product tables;
   cull behind, too near (80 units), too far, outside a 60 degree view; column, width and
@@ -126,13 +128,23 @@ All measured in X64 IDE unless marked.
 
 ## M2 details (next)
 
+Done so far: 1, 2, 3, 3b, 3c and the pillar spacing (checkerboard cells); next 3d.
+
 1. Partial characters for pillar edges (left/right) and ends (top/bottom), generated tables;
    Python reference for the screen it should produce.
 2. Draw the top half only, mirror the bottom half through a flipped charset.
 3. Redraw only what changed between the two buffers; incremental cell scan on a crossing.
+   3b. Projection precision (pillars jumped when walking at an angle: offsets were cut to
+   16-unit steps); 3c. cost reduction at 1 MHz with the picture unchanged; 3d. combined
+   characters built on the fly where two pillars share an edge cell (today the nearer pillar
+   takes the whole cell, so the farther edge snaps by up to 3 px); a few spare codes per
+   buffer, written to both charsets, fallback to the old rule when they run out.
 4. Revisit the near limit (80 units) and the player radius (56) once pillars can be drawn
    taller than 9 rows each side.
-5. Upload script and a first run on the real Ultimate; read the frame meter there.
+5. Frame rate option (decided 2026-12-19): stock C64 runs a fixed 25 fps (PAL) / 30 fps
+   (NTSC) pace; 50 / 60 fps is for the C64 Ultimate with turbo. Optimise at 1 MHz first,
+   without visual compromises, before relying on the lower rate.
+6. Upload script and a first run on the real Ultimate; read the frame meter there.
 
 ## Open questions
 

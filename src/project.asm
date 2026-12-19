@@ -1,98 +1,132 @@
-; View transform and projection (M1.3, sped up in M1.3b): world pillars ->
-; draw list.
+; View transform and projection (M1.3, sped up in M1.3b, precise in M2.4b, cheaper in M2.4c):
+; world pillars -> draw list.
 ;
-; Two caches keep build_view cheap:
-;  * Pillar list (PL_*): the pillars of the (2R+1) x (2R+1) cells around the
-;    player's cell, found with pillar_at. It only changes when the player's
-;    cell (PX_H, PZ_H) changes, so bv_scan runs once per cell crossing, not once
-;    per pass. Per pillar: cell offset RX, RZ (-4..4) from the player's cell and
-;    the centre PX, PZ inside its cell (64..191). Scan order: z rows, x inside.
-;  * Product tables (AS/AC/RS/RC): they depend on the heading only and are
-;    rebuilt when it changes. So the per-pillar view maths needs no multiply
-;    except the one in the projection.
+; Three caches keep build_view cheap:
+;  * Pillar list (PL_*): the pillars of the (2R+1) x (2R+1) cells around the player's
+;    cell, found with pillar_at. It only changes when the player's cell (PX_H, PZ_H)
+;    changes, so bv_scan runs once per cell crossing, not once per pass. Per pillar: the
+;    cell offset + 4 (RX, RZ = 0..8), the centre inside its cell split in 16 unit steps and
+;    units (PL_AX = PX >> 4, PL_LX = (PX and 15) + 16, same for z). Scan order: z rows, x
+;    inside.
+;  * Heading tables (M2.4c): for every one of the 256 headings the product tables
+;    AS[k] = 2*k*sin (k = 0..15), LS[l] = floor(l*sin/8) (l = 0..15, stored at index 16 + l
+;    of the same array) and RS[j] = 32*(j-4)*sin (j = 0..8) are made once at start
+;    (tb_init); a heading change only points 8 zero page pointers at the two sets (sin of
+;    the heading, cos = sin of heading + 64): no table work in the pass any more.
+;  * Pillar terms (M2.4c): depth and lateral of a pillar split into a pillar term (cell
+;    offset and centre, relative to the origin of the player's cell) and a player term (the
+;    position inside the cell). The pillar terms (Pd, Pl) only depend on the heading and the
+;    player's cell, so bv_terms computes them once per heading change or cell crossing, drops
+;    every pillar that cannot be seen from anywhere in the cell (coarse cull) and keeps the
+;    survivors in SV_* (about 40 % of the list). A pass that only moved the player costs one
+;    16 bit subtraction each for depth and lateral per survivor, plus the projection.
 ;
-; Maths (all integer, reproduced exactly by tools/view_ref.py):
-;   dx8, dz8 = floor((pillar centre - player position) / 16), integer units
-;             (the position fraction byte is ignored), signed byte, 1 step =
-;             16 units (1/16 cell). Split as dx8 = 16*RX + AX with
-;             AX = floor((PX - PX_L) / 16) in -12..11 (same for z).
-;   depth   = dx8*sin(h) + dz8*cos(h)      (sin/cos amplitude 127)
-;   lateral = dx8*cos(h) - dz8*sin(h)      (right of the view = positive)
-;   which is, with the tables,
-;   depth   = RS[RX] + AS[AX] + RC[RZ] + AC[AZ]
-;   lateral = RC[RX] + AC[AX] - RS[RZ] - AS[AZ]
-;   AS[k] = k*sin, AC[k] = k*cos, RS[k] = 16*k*sin, RC[k] = 16*k*cos (16 bit,
-;   signed index k as a byte, 256-byte pages, see AS_LO.. below).
-;   d   = depth   >> 7  (16 bit sum, then 1 bit left + take the high byte)
-;   lat = lateral >> 7  (same)
+; Maths (all integer, reproduced exactly by tools/view_ref.py). Depth and lateral are 16 bit
+; signed values in S16 = world units * 16 (1/16 unit steps, since M2.4b):
+;   depth   = (dx*sin(h) + dz*cos(h)) / 8      (sin/cos amplitude 127, scale /128, * 16)
+;   lateral = (dx*cos(h) - dz*sin(h)) / 8      (right of the view = positive)
+;   pillar term, per axis: 32*r*k + 2*(P >> 4)*k + floor((P and 15)*k / 8) with r = cell
+;     offset -4..4, P the centre 64..191, k = sin or cos (RS + AS + LS lookups):
+;     Pd = part(RX, PX, sin) + part(RZ, PZ, cos),  Pl = part(RX, PX, cos) - part(RZ, PZ, sin)
+;   player term: u = (PX_L and 15) * 16 + (PX_F >> 4), v the same for z (8 bit, 1/16 unit):
+;     Wd = AS[PX_L >> 4] + AC[PZ_L >> 4] + ((u*sin + v*cos + 16) >> 7)
+;     Wl = AC[PX_L >> 4] - AS[PZ_L >> 4] + ((u*cos - v*sin + 16) >> 7)
+;   depth = Pd - Wd, lateral = Pl - Wl.
 ;   Heading 0 looks along +Z, 64 along +X, so turning right (heading grows)
 ;   moves pillars to the left on the screen, as in M0.
-; Culling: d must be NEAR_D..127 (80 units to 2032 units; behind the player is
-; rejected first, right after the depth sum), |lat| must fit a signed byte, and
-; |lat| <= d + 4 (conservative pre-test, checked in Python against the exact
-; column test for every d and lat: it never rejects a visible pillar), and the
-; pillar's column span must touch columns 0..39.
-; Projection (tables from tools/gen_tables.py, index d, no division):
-;   FOV 60 degrees over 40 columns: FOCAL = 35 columns per unit of lat/depth.
-;   centre column = 20 + (lat * rcp[d]) >> 4,  rcp[d] = round(560/d)
-;   width  = max(1, round(175/d)) columns  (pillar 80 units wide)
-;   half height = clamp(round(350/d), 1, 9) rows (pillar 320 units tall, the
-;                 camera at half height: 4x taller than wide in true
-;                 perspective; the view shows at most 9 rows each side of the
-;                 horizon, so pillars nearer than d = 39 (630 units, 2.4 cells)
-;                 are clamped and look squat, M2 problem).
-;   rcp is a byte (max 127), so far pillars get coarse columns: at d = 70
-;   rcp = 8, column error up to about 6% of the offset from the centre.
-; The columns are clipped to 0..39 here, so the draw list is always on screen.
+; Coarse cull (bv_terms, cell part only: RS[RX] + RC[RZ] = depth, RC[RX] - RS[RZ] = lateral,
+; high bytes dh, lh): drop the pillar when dh < -12 or |lh| > (t>>1) + (t>>3) + 38 with
+; t = max(dh, 0). The fine parts and the player's position move depth and lateral by at
+; most about 18 high byte steps, so no pillar that can be seen from inside the cell is
+; dropped (checked against tools/view_ref.py over random states, no misses).
+; Culling in the pass: depth must be >= 0 and its high byte d = 5..127 (80 to 2032 units,
+; the same thresholds as before); |lateral high byte| <= (d>>1) + (d>>3) + 5 (a negative
+; high byte is tested as its complement; only pillars the clip below removes anyway are
+; dropped, M2.4b used d + 4).
+; Projection (no division), screen x in multicolour pixels (160 x 72 per half, 4
+; pixels a column, 8 pixel rows a row), 140 pixels per unit of lateral/depth (FOV 60
+; degrees over 160 pixels):
+;   D and the lateral L are shifted together by n bits (n = -1, 0..3) so that D is in
+;   8192..16383. i = the 8 bits of D below the leading one (the index, 0..255);
+;   R = rcp[i] = round(2^19 * 140 / D_centre(i)) (14 bits, rcp_init).
+;   c8 = (|L| * R) >> 16 is the pillar centre offset in 1/8 pixel: with |L| = LH:LL and
+;   R = RH:RL, c8 = LH*RH + ((LH*RL + LL*RH + 128) >> 8) (three unsigned 8 x 8 products,
+;   mul_u8), negated for a negative L. Q = 5 * R; h8 = Q >> (7 - n) is the pillar half
+;   height in 1/8 pixel rows (320 units tall, 80 units wide: width = h8/2 in 1/8 pixel).
+;   left = (644 + c8 - (h8 >> 2)) >> 3, right = ((644 + c8 + (h8 >> 2)) >> 3) - 1
+;   (pixel centres inside the pillar, 644 = 640 + 4 to round), half = (h8 + 4) >> 3
+;   capped at 72 rows. The pixels are clipped to 0..159 here, so the draw list is
+;   always on screen.
 ; Depth colour: d < COLOR_NEAR_D black, < COLOR_MID_D grey 12, else grey 11.
 ;
 ; Draw list (live RAM, also the debug dump; DL_* are 16-byte arrays, index 0 =
 ; farthest, painter's order):
 ;   $c610 DL_COUNT  number of entries (0..MAX_DRAW)
-;   $c620 DL_COL    first screen column (0..39)
-;   $c630 DL_WID    width in columns (>= 1, column + width <= 40)
-;   $c640 DL_HALF   half height in rows (1..9)
-;   $c650 DL_COLOR  colour
+;   $c620 DL_L      left edge x in pixels (0..159)
+;   $c630 DL_R      right edge x in pixels (DL_L..159)
+;   $c640 DL_HALF   half height in pixel rows (1..72)
+;   $c650 DL_COLOR  shade base character code (COL_NEAR 1, COL_MID 81, COL_FAR 161)
 ;   $c660 DL_DEPTH  d, 16-unit steps (sort key)
 ; If more than MAX_DRAW pillars qualify, the farthest are dropped.
-; Pillar list: $c700 PL_RX, $c740 PL_RZ, $c780 PL_PX, $c7c0 PL_PZ (64 each),
-; count in pl_count. Product tables: $c800-$cfff (8 pages).
+; Pillar list (64 each, count in pl_count): $c700 PL_RX, $c740 PL_RZ, $c780 PL_AX,
+; $c7c0 PL_LX, $c800 PL_AZ, $c840 PL_LZ. Survivors with their terms (64 each, count in
+; V_SVN): $c900 SV_DL, $c940 SV_DH, $c980 SV_LL, $c9c0 SV_LH.
+; Heading tables $5400-$b3ff (see TB_* below).
 ;
-; Zero page used: $02-$15, $17-$24 (free; BASIC/KERNAL are out); $16 and
-; $25-$27 belong to src/view.asm. mul_s8 owns $f0-$f4, pillar_at $eb-$ef.
+; Zero page used: $02-$24 (free; BASIC/KERNAL are out; $16 belongs to src/view.asm),
+; $6c-$84 (M2.4b), $85-$a1 (M2.4c); $25-$27 belong to src/view.asm. mul_s8 / mul_u8 own
+; $f0-$f4, pillar_at $eb-$ef.
 
 VIEW_RADIUS = 4         ; cells scanned around the player (R <= 4: d fits a byte)
 MAX_DRAW = 16
 MAX_PILLARS = 64
-NEAR_D = 5              ; 80 units; keep in sync with tools/gen_tables.py
+NEAR_D = 5              ; 80 units
 COLOR_NEAR_D = 25       ; d < 25 (400 units): black
 COLOR_MID_D = 50        ; d < 50 (800 units): grey 12, beyond: grey 11
-; DL_COLOR holds the pillar's character code (main.asm): all pixels %11 (near,
-; colour RAM 8 = black), %01 ($d022 = 12), %10 ($d023 = 11).
-COL_NEAR = CH_NEAR
-COL_MID = CH_MID
-COL_FAR = CH_FAR
+CULL_K = 38             ; coarse cull margin (see header)
+; DL_COLOR holds the shade base of the view character codes (src/view.asm):
+; pixels %11 (near, colour RAM 8 = black), %01 ($d022 = 12), %10 ($d023 = 11).
+COL_NEAR = 1
+COL_MID = 81
+COL_FAR = 161
 
 DL_COUNT = $c610
-DL_COL = $c620
-DL_WID = $c630
+DL_L = $c620
+DL_R = $c630
 DL_HALF = $c640
 DL_COLOR = $c650
 DL_DEPTH = $c660
 
 PL_RX = $c700
 PL_RZ = $c740
-PL_PX = $c780
-PL_PZ = $c7c0
+PL_AX = $c780
+PL_LX = $c7c0
+PL_AZ = $c800
+PL_LZ = $c840
+PL_CI = $c880           ; cell index RZ * 9 + RX (arc table)
+S_RB = $a2              ; 9 * RZ of the row being listed (zero page)
+SV_DL = $c900
+SV_DH = $c940
+SV_LL = $c980
+SV_LH = $c9c0
 
-AS_LO = $c800
-AS_HI = $c900
-AC_LO = $ca00
-AC_HI = $cb00
-RS_LO = $cc00
-RS_HI = $cd00
-RC_LO = $ce00
-RC_HI = $cf00
+; Heading tables, 256 headings: AS / LS arrays 32 bytes a heading (low bytes, high bytes in
+; a second region $2000 higher), RS arrays 16 bytes a heading (9 used).
+TB_ASLO = $5400         ; $5400-$73ff
+TB_ASHI = $7400         ; $7400-$93ff
+TB_RLO = $9400          ; $9400-$a3ff
+TB_RHI = $a400          ; $a400-$b3ff
+TB_ASHI_OFF = $20       ; high byte distance TB_ASLO -> TB_ASHI
+TB_RHI_OFF = $10        ; high byte distance TB_RLO -> TB_RHI
+
+RCP_LO = $4400          ; M2.4b reciprocal table, 256 entries (rcp_init)
+RCP_HI = $4500
+HW_BASE = $4000         ; half-width tables hw[n][i], 16 bit, pages $4600-$4fff:
+                        ; n = -1: lo $4600 hi $4700, 0: $4800/$4900, 1: $4a00/$4b00,
+                        ; 2: $4c00/$4d00, 3: $4e00/$4f00 (low page = $48 + 2n)
+V_HLP = $80             ; 2 bytes, pointer to the low-byte page of hw[n] (low byte 0)
+V_HHP = $82             ; 2 bytes, pointer to the high-byte page
+V_IDX = $84             ; reciprocal index of the pillar being projected
 
 V_SIN = $02
 V_COS = $03
@@ -100,9 +134,11 @@ V_CX = $04
 V_CZ = $05
 V_ROWS = $06
 V_COLS = $07
+V_TKX = $08             ; sign extension byte of the table step
+V_ACCT = $09            ; third accumulator byte (fine tables)
 V_T = $0a
 V_D = $0b
-V_LAT = $0c
+V_T2 = $0c
 V_ACCL = $0d
 V_ACCH = $0e
 V_LL = $0f
@@ -110,35 +146,123 @@ V_LH = $10
 V_RL = $11
 V_RH = $12
 V_COLOR = $13
-V_WID = $14
 V_HALF = $15
 V_I = $17
 V_RX = $18
 V_RZ = $19
-V_AX = $1a
-V_AZ = $1b
-V_TKL = $1d
-V_TKH = $1e
-V_PL = $1f              ; 2 bytes, pointer to a low-byte table page
-V_PH = $21              ; 2 bytes, pointer to a high-byte table page
-V_NP = $23
-V_NN = $24
+V_STL = $1f             ; table step (tb_init)
+V_STH = $20
+V_NN = $24              ; survivors in the pass loop
 
-; The pillar scan (a cell crossing) and the rest of the pass (heading tables,
-; projection) never share a pass (M1.5): a pass that crosses a cell only
-; rescans and leaves the draw list of the previous pass in place (it is drawn
-; once more, 1/50 s stale); the next pass does the tables and the projection.
-; Before: scan + tables + projection in one pass (worst about 2 frames, 3 when
-; both fell together); after: see docs/PERFORMANCE.md.
+; M2.4b projection scratch (zero page $6c-$7f)
+V_DL = $72              ; depth D (S16), low / high byte
+V_DH = $73
+V_RCL = $74             ; R = rcp[i], low / high
+V_RCH = $75
+V_SGN = $76             ; sign of the lateral (bit 7)
+V_N = $77               ; normalisation shift n (-1..3)
+V_BL = $78              ; cross terms sum
+V_BH = $79
+V_C8L = $7a             ; c8, later 644 + c8
+V_C8H = $7b
+V_QL = $7c              ; Q, then h8, then h8 >> 2
+V_QH = $7d
+
+; M2.4c (zero page $85-$a1): heading table pointers, sin set at PT_*, cos set at PT_* + 8
+PT_ASLO = $85           ; 2 bytes each: AS/LS low bytes, AS/LS high bytes, RS low, RS high
+PT_ASHI = $87
+PT_RLO = $89
+PT_RHI = $8b
+V_WDL = $95             ; player term of depth Wd, low / high
+V_WDH = $96
+V_WLL = $97             ; of lateral Wl
+V_WLH = $98
+V_SVN = $99             ; survivors
+V_U = $9a               ; player position inside the cell in 1/16 unit, x and z
+V_V = $9b
+V_NSIN = $9c            ; -sin
+V_J = $9d               ; loop index
+V_NX = $9e              ; PX_L >> 4, PZ_L >> 4
+V_NZ = $9f
+V_RSL = $a0             ; (u*a + v*b + 16) >> 7, low / high
+V_RSH = $a1
+
+; M2.4 scan scratch (zero page $58-$62) and the ring cache (free RAM above the code)
+S_PXP = $58             ; 2 bytes, pointer to a RING_PX row
+S_PZP = $5a             ; 2 bytes, pointer to a RING_PZ row
+S_CX = $5c
+S_CZ = $5d
+S_N = $5e
+S_DX = $5f
+S_DZ = $60
+S_T = $61
+S_M = $62
+RING_PX = $4000
+RING_PZ = $4100
+
+; M2.4: build_view returns at once (bv_ran = 0) when the position (integer
+; bytes and, since M2.4b, the fraction bytes) and the heading are those of the
+; last build: the draw list is still valid. A cell crossing scans only the cells
+; that entered the 9 x 9 window (one column and/or one row of 9) into a ring cache
+; and rebuilds the pillar list from the ring; a jump of more than one cell (the
+; first pass) scans all 81. The scan has a pass of its own (the draw list stays).
+; Ring cache RING_PX / RING_PZ, 16 x 16 bytes each, index (cz & 15) * 16 +
+; (cx & 15): RING_PX = 0 means no pillar in that cell, else the pillar centre PX
+; (64..191) and RING_PZ its PZ. The 9 cells of a row or column of the window never
+; share a slot.
+; M2.4c: a pass after a crossing or a heading change first points the table pointers at
+; the heading (tb_ptr) and recomputes the survivors (bv_terms); every pass computes the
+; player term (bv_player) and walks the survivors (bv_pass).
 build_view:
+    lda PX_L
+    cmp bv_lpxl
+    bne bv_go
+    lda PZ_L
+    cmp bv_lpzl
+    bne bv_go
+    lda PX_F
+    cmp bv_lpxf
+    bne bv_go
+    lda PZ_F
+    cmp bv_lpzf
+    bne bv_go
     lda PX_H
     cmp bv_cx
-    bne bv_rescan
+    bne bv_go
+    lda PZ_H
+    cmp bv_cz
+    bne bv_go
+    lda heading
+    cmp bv_head
+    bne bv_go
+    lda #0
+    sta bv_ran
+    rts
+bv_go:
+    lda #1
+    sta bv_ran
+    lda PX_L
+    sta bv_lpxl
+    lda PZ_L
+    sta bv_lpzl
+    lda PX_F
+    sta bv_lpxf
+    lda PZ_F
+    sta bv_lpzf
+    lda PX_H
+    cmp bv_cx
+    bne bv_cross
     lda PZ_H
     cmp bv_cz
     beq bv_scan_ok
-bv_rescan:
-    jmp bv_scan             ; returns to the caller of build_view
+bv_cross:
+    jsr bv_scan
+    lda #0
+    sta bv_tv               ; the survivors are those of the old cell
+    lda PX_L                ; the scan has a pass of its own: the draw list stays,
+    eor #$ff                ; the next pass builds (this forces it)
+    sta bv_lpxl
+    rts
 bv_scan_ok:
     lda heading
     cmp bv_head
@@ -147,364 +271,1036 @@ bv_scan_ok:
     tax
     lda sin_table,x
     sta V_SIN
+    eor #$ff
+    clc
+    adc #1
+    sta V_NSIN
     lda cos_table,x
     sta V_COS
-    jsr bv_build_tables
+    txa
+    ldx #0
+    jsr tb_ptr              ; sin set
+    lda bv_head
+    clc
+    adc #64
+    ldx #8
+    jsr tb_ptr              ; cos set
+    lda #0
+    sta bv_tv
 bv_tab_ok:
+    jsr bv_player
+    lda bv_tv
+    bne bv_have
+    jsr bv_terms
+    lda #1
+    sta bv_tv
+bv_have:
     lda #0
     sta DL_COUNT
-    sta V_I
-    lda pl_count
+    lda V_SVN
     beq bv_done
+    sta V_NN                ; survivors
+    lda #0
+    sta V_J
 bv_loop:
-    jsr bv_pillar
-    inc V_I
-    lda V_I
-    cmp pl_count
+    jsr bv_pass
+    inc V_J
+    lda V_J
+    cmp V_NN
     bne bv_loop
 bv_done:
     rts
 
-; Fills the pillar list for the cells around the player's cell.
+; Cell crossing: scan the cells that entered the window into the ring, then
+; rebuild the pillar list (scan order: z rows, x inside, as before M2.4).
 bv_scan:
+    lda PX_H
+    sec
+    sbc bv_cx
+    sta S_DX
+    lda PZ_H
+    sec
+    sbc bv_cz
+    sta S_DZ
     lda PX_H
     sta bv_cx
     lda PZ_H
     sta bv_cz
-    lda #0
-    sta pl_count
-    lda #256-VIEW_RADIUS
-    sta V_RZ
-    lda PZ_H
-    sec
-    sbc #VIEW_RADIUS
-    sta V_CZ
-    lda #2*VIEW_RADIUS+1
-    sta V_ROWS
-bs_row:
-    lda #256-VIEW_RADIUS
-    sta V_RX
+    lda S_DX
+    clc
+    adc #1
+    cmp #3
+    bcs bs_full             ; moved more than one cell: scan everything
+    lda S_DZ
+    clc
+    adc #1
+    cmp #3
+    bcs bs_full
+    lda S_DX
+    beq bs_nocol
+    bmi bs_cneg
+    lda PX_H
+    clc
+    adc #VIEW_RADIUS
+    jmp bs_cgo
+bs_cneg:
     lda PX_H
     sec
     sbc #VIEW_RADIUS
-    sta V_CX
-    lda #2*VIEW_RADIUS+1
-    sta V_COLS
-bs_cell:
-    lda V_CX
-    sta PA_CX
-    lda V_CZ
+bs_cgo:
+    sta PA_CX               ; the new column
+    lda PZ_H
+    sec
+    sbc #VIEW_RADIUS
     sta PA_CZ
-    jsr pillar_at
-    bcc bs_next
+    lda #2*VIEW_RADIUS+1
+    sta S_N
+bs_col:
+    jsr bs_cell
+    inc PA_CZ
+    dec S_N
+    bne bs_col
+bs_nocol:
+    lda S_DZ
+    beq bs_rebuild
+    bmi bs_rneg
+    lda PZ_H
+    clc
+    adc #VIEW_RADIUS
+    jmp bs_rgo
+bs_rneg:
+    lda PZ_H
+    sec
+    sbc #VIEW_RADIUS
+bs_rgo:
+    sta S_CZ                ; the new row
+    jsr bs_row
+    jmp bs_rebuild
+bs_full:
+    lda PZ_H
+    sec
+    sbc #VIEW_RADIUS
+    sta S_CZ
+    lda #2*VIEW_RADIUS+1
+    sta S_M
+bs_fl:
+    jsr bs_row
+    inc S_CZ
+    dec S_M
+    bne bs_fl
+bs_rebuild:
+    lda #0
+    sta pl_count
+    lda PZ_H
+    sec
+    sbc #VIEW_RADIUS
+    sta S_CZ
+    lda #0
+    sta V_RZ
+    lda #2*VIEW_RADIUS+1
+    sta V_ROWS
+    lda #>RING_PX
+    sta S_PXP+1
+    lda #>RING_PZ
+    sta S_PZP+1
+br_row:
+    lda S_CZ
+    asl
+    asl
+    asl
+    asl
+    sta S_PXP
+    sta S_PZP
+    lda V_RZ                ; S_RB = 9 * RZ, the row part of the cell index
+    asl
+    asl
+    asl
+    clc
+    adc V_RZ
+    sta S_RB
+    lda PX_H                ; only cells with cx + cz even can hold a pillar:
+    clc                     ; start at rx = p, 5 - p cells, step 2
+    adc S_CZ
+    and #1
+    sta S_T
+    lda PX_H
+    sec
+    sbc #VIEW_RADIUS
+    clc
+    adc S_T
+    and #15
+    tay
+    lda S_T
+    sta V_RX
+    lda #VIEW_RADIUS+1
+    sec
+    sbc S_T
+    sta V_COLS
+br_cell:
+    lda (S_PXP),y
+    beq br_next
+    sta V_T
+    lsr
+    lsr
+    lsr
+    lsr
     ldx pl_count
-    cpx #MAX_PILLARS
-    bcs bs_next
+    sta PL_AX,x             ; PX >> 4
+    lda V_T
+    and #15
+    ora #16                 ; fine table index 16 + (PX and 15)
+    sta PL_LX,x
+    lda (S_PZP),y
+    sta V_T
+    lsr
+    lsr
+    lsr
+    lsr
+    sta PL_AZ,x
+    lda V_T
+    and #15
+    ora #16
+    sta PL_LZ,x
     lda V_RX
     sta PL_RX,x
+    clc
+    adc S_RB
+    sta PL_CI,x             ; cell index (RZ * 9 + RX) for the arc table
     lda V_RZ
     sta PL_RZ,x
-    lda PA_PX
-    sta PL_PX,x
-    lda PA_PZ
-    sta PL_PZ,x
     inc pl_count
-bs_next:
+br_next:
+    iny
+    iny
+    tya
+    and #15
+    tay
     inc V_RX
-    inc V_CX
+    inc V_RX
     dec V_COLS
-    bne bs_cell
+    beq br_rowend
+    jmp br_cell
+br_rowend:
+    inc S_CZ
     inc V_RZ
-    inc V_CZ
     dec V_ROWS
-    bne bs_row
+    beq br_end
+    jmp br_row
+br_end:
     rts
 
-; Product tables for the heading in V_SIN / V_COS (see header).
-bv_build_tables:
-    lda V_SIN
-    jsr bt_step1
-    lda #>AS_LO
-    ldx #>AS_HI
-    jsr bt_run_a
-    lda V_COS
-    jsr bt_step1
-    lda #>AC_LO
-    ldx #>AC_HI
-    jsr bt_run_a
-    lda V_SIN
-    jsr bt_step16
-    lda #>RS_LO
-    ldx #>RS_HI
-    jsr bt_run_r
-    lda V_COS
-    jsr bt_step16
-    lda #>RC_LO
-    ldx #>RC_HI
-    jmp bt_run_r
+; Row S_CZ of the window: cells PX_H-4 .. PX_H+4 into the ring.
+bs_row:
+    lda S_CZ
+    sta PA_CZ
+    lda PX_H
+    sec
+    sbc #VIEW_RADIUS
+    sta PA_CX
+    lda #2*VIEW_RADIUS+1
+    sta S_N
+bsr_l:
+    jsr bs_cell
+    inc PA_CX
+    dec S_N
+    bne bsr_l
+    rts
 
-; A = low page, X = high page; counts for the A tables (k = -12..11).
-bt_run_a:
-    ldy #11
-    sty V_NP
-    ldy #12
-    sty V_NN
-    jmp bt_run
-; Counts for the R tables (k = -4..4).
-bt_run_r:
-    ldy #VIEW_RADIUS
-    sty V_NP
-    sty V_NN
-bt_run:
-    sta V_PL+1
-    stx V_PH+1
+; Cell PA_CX, PA_CZ into the ring (RING_PX = 0 when it holds no pillar).
+bs_cell:
+    lda PA_CX               ; odd cells (cx + cz) never hold a pillar and the
+    eor PA_CZ               ; rebuild never reads them: leave the ring alone
+    and #1
+    bne bc_rts
+    lda PA_CZ
+    asl
+    asl
+    asl
+    asl
+    sta S_T
+    lda PA_CX
+    and #15
+    ora S_T
+    tay
+    jsr pillar_at           ; keeps Y
+    bcc bc_empty
+    lda PA_PX
+    sta RING_PX,y
+    lda PA_PZ
+    sta RING_PZ,y
+    rts
+bc_empty:
     lda #0
-    sta V_PL
-    sta V_PH
-    jmp bv_tab
-
-; A = signed byte -> V_TKH:V_TKL = A (sign extended)
-bt_step1:
-    sta V_TKL
-    ldx #0
-    cmp #0
-    bpl bt1_pos
-    ldx #$ff
-bt1_pos:
-    stx V_TKH
+    sta RING_PX,y
+bc_rts:
     rts
 
-; A = signed byte -> V_TKH:V_TKL = 16 * A
-bt_step16:
+; Reciprocal table (M2.4b), generated once at start (about 230k cycles, estimate):
+; R[i] = round(2^19 * 140 / (8208 + 32 * i)), i = 0..255, 14 bits, low bytes at
+; RCP_LO, high bytes at RCP_HI (free RAM, VIC bank 0 does not see it). The division is
+; 19 shift-and-subtract steps of the remainder (starts at 140), then a rounding step.
+; Clobbers A, X, Y and V_DL, V_DH, V_QL, V_QH, V_RCL, V_RCH, V_T.
+rcp_init:
+    ldy #0
+    sty V_HLP           ; low bytes of the hw page pointers
+    sty V_HHP
+    lda #<8208
+    sta V_DL
+    lda #>8208
+    sta V_DH
+ri_loop:
+    lda #140
+    sta V_QL
+    lda #0
+    sta V_QH
+    sta V_RCL
+    sta V_RCH
+    ldx #19
+ri_bit:
+    asl V_QL
+    rol V_QH
+    asl V_RCL
+    rol V_RCH
+    lda V_QL
+    sec
+    sbc V_DL
+    sta V_T
+    lda V_QH
+    sbc V_DH
+    bcc ri_no
+    sta V_QH
+    lda V_T
+    sta V_QL
+    inc V_RCL
+ri_no:
+    dex
+    bne ri_bit
+    asl V_QL            ; rounding: 2 * remainder >= D
+    rol V_QH
+    lda V_QL
+    cmp V_DL
+    lda V_QH
+    sbc V_DH
+    bcc ri_st
+    inc V_RCL
+    bne ri_st
+    inc V_RCH
+ri_st:
+    lda V_RCL
+    sta RCP_LO,y
+    lda V_RCH
+    sta RCP_HI,y
+    lda V_RCL           ; Q = 5 * R, then hw[n] = Q >> (9 - n) for n = 3, 2, 1, 0, -1
+    asl
+    sta V_QL
+    lda V_RCH
+    rol
+    sta V_QH
+    asl V_QL
+    rol V_QH
+    lda V_QL
+    clc
+    adc V_RCL
+    sta V_QL
+    lda V_QH
+    adc V_RCH
+    sta V_QH
+    ldx #6
+ri_q6:
+    lsr V_QH
+    ror V_QL
+    dex
+    bne ri_q6
+    lda V_QL
+    sta HW_BASE+$e00,y  ; n = 3
+    lda V_QH
+    sta HW_BASE+$f00,y
+    lsr V_QH
+    ror V_QL
+    lda V_QL
+    sta HW_BASE+$c00,y  ; n = 2
+    lda V_QH
+    sta HW_BASE+$d00,y
+    lsr V_QH
+    ror V_QL
+    lda V_QL
+    sta HW_BASE+$a00,y  ; n = 1
+    lda V_QH
+    sta HW_BASE+$b00,y
+    lsr V_QH
+    ror V_QL
+    lda V_QL
+    sta HW_BASE+$800,y  ; n = 0
+    lda V_QH
+    sta HW_BASE+$900,y
+    lsr V_QH
+    ror V_QL
+    lda V_QL
+    sta HW_BASE+$600,y  ; n = -1
+    lda V_QH
+    sta HW_BASE+$700,y
+    lda V_DL
+    clc
+    adc #32
+    sta V_DL
+    bcc ri_nc
+    inc V_DH
+ri_nc:
+    iny
+    beq ri_end
+    jmp ri_loop
+ri_end:
+    rts
+
+; A = signed byte -> A = $00 or $ff (its sign extension)
+bv_sext:
+    cmp #$80
+    lda #0
+    bcc bsx_p
+    lda #$ff
+bsx_p:
+    rts
+
+; Heading table pointers: A = angle, X = 0 (sin set) or 8 (cos set). The tables of the angle
+; are at TB_ASLO + a * 32 (low bytes, 32), TB_ASHI + a * 32, TB_RLO + a * 16, TB_RHI + a * 16.
+tb_ptr:
     sta V_T
     asl
     asl
     asl
     asl
-    sta V_TKL
+    asl                     ; low byte of a * 32
+    sta PT_ASLO,x
+    sta PT_ASHI,x
     lda V_T
-    cmp #$80
-    ror
-    cmp #$80
-    ror
-    cmp #$80
-    ror
-    cmp #$80
-    ror
-    sta V_TKH
+    asl
+    asl
+    asl
+    asl                     ; low byte of a * 16
+    sta PT_RLO,x
+    sta PT_RHI,x
+    lda V_T
+    lsr
+    lsr
+    lsr                     ; a >> 3
+    clc
+    adc #>TB_ASLO
+    sta PT_ASLO+1,x
+    clc
+    adc #TB_ASHI_OFF
+    sta PT_ASHI+1,x
+    lda V_T
+    lsr
+    lsr
+    lsr
+    lsr
+    clc
+    adc #>TB_RLO
+    sta PT_RLO+1,x
+    clc
+    adc #TB_RHI_OFF
+    sta PT_RHI+1,x
     rts
 
-; Table entry k = k * (V_TKH:V_TKL): index k for k = 0..V_NP, index 256 + k for
-; k = -1..-V_NN. Low bytes via (V_PL),y, high bytes via (V_PH),y.
-bv_tab:
-    ldy #0
+; Heading tables for all 256 headings (about 500k cycles once at start, estimate). Per angle a
+; with s = sin_table[a]: AS[k] = 2*k*s (k = 0..15) at index k, LS[l] = floor(l*s/8) (l = 0..15)
+; at index 16 + l (both: low bytes via PT_ASLO, high bytes via PT_ASHI), RS[j] = 32*(j-4)*s
+; (j = 0..8, PT_RLO / PT_RHI). Clobbers A, X, Y, V_T, V_J, V_TKX, V_STL, V_STH, V_ACC*.
+tb_init:
+    lda #0
+    sta V_J
+ti_ang:
+    lda V_J
+    ldx #0
+    jsr tb_ptr
+    ldx V_J
+    lda sin_table,x
+    sta V_STL
+    jsr bv_sext
+    sta V_STH               ; s as a 16 bit value
+    asl V_STL
+    rol V_STH               ; 2 s
     lda #0
     sta V_ACCL
     sta V_ACCH
-    sta (V_PL),y
-    sta (V_PH),y
-    ldx V_NP
-bt_pos:
+    ldy #0
+ti_as:
+    lda V_ACCL
+    sta (PT_ASLO),y
+    clc
+    adc V_STL
+    sta V_ACCL
+    lda V_ACCH
+    sta (PT_ASHI),y
+    adc V_STH
+    sta V_ACCH
     iny
-    lda V_ACCL
-    clc
-    adc V_TKL
-    sta V_ACCL
-    sta (V_PL),y
-    lda V_ACCH
-    adc V_TKH
-    sta V_ACCH
-    sta (V_PH),y
+    cpy #16
+    bne ti_as
+    ldx #4
+ti_sh:
+    asl V_STL
+    rol V_STH
     dex
-    bne bt_pos
+    bne ti_sh               ; 32 s (|32 s| <= 4064)
     lda #0
     sta V_ACCL
     sta V_ACCH
-    ldy #0
-    ldx V_NN
-bt_neg:
-    dey
+    sta V_ACCT
+    lda V_STH
+    jsr bv_sext
+    sta V_TKX
+    ldy #16
+ti_ls:
+    lda V_ACCH              ; 24 bit sum of 32 s, entry = bits 8..23
+    sta (PT_ASLO),y
+    lda V_ACCT
+    sta (PT_ASHI),y
+    lda V_ACCL
+    clc
+    adc V_STL
+    sta V_ACCL
+    lda V_ACCH
+    adc V_STH
+    sta V_ACCH
+    lda V_ACCT
+    adc V_TKX
+    sta V_ACCT
+    iny
+    cpy #32
+    bne ti_ls
+    lda #0                  ; start value -4 * 32 s
+    sta V_ACCL
+    sta V_ACCH
+    ldx #4
+ti_r0:
     lda V_ACCL
     sec
-    sbc V_TKL
+    sbc V_STL
     sta V_ACCL
-    sta (V_PL),y
     lda V_ACCH
-    sbc V_TKH
+    sbc V_STH
     sta V_ACCH
-    sta (V_PH),y
     dex
-    bne bt_neg
+    bne ti_r0
+    ldy #0
+ti_r:
+    lda V_ACCL
+    sta (PT_RLO),y
+    clc
+    adc V_STL
+    sta V_ACCL
+    lda V_ACCH
+    sta (PT_RHI),y
+    adc V_STH
+    sta V_ACCH
+    iny
+    cpy #9
+    bne ti_r
+    inc V_J
+    beq ti_end
+    jmp ti_ang
+ti_end:
     rts
 
-; One pillar (index V_I of the pillar list) -> draw list.
-bv_pillar:
-    ldx V_I
-    lda PL_RX,x
-    sta V_RX
-    lda PL_RZ,x
-    sta V_RZ
-    lda PL_PX,x         ; AX = floor((PX - PX_L) / 16)
+; MUL_A unsigned x MUL_B signed -> MUL_HI:MUL_LO signed. Clobbers A, Y.
+mul_us:
+    jsr mul_u8
+    lda MUL_B
+    bpl mus_ok
+    lda MUL_HI
     sec
-    sbc PX_L
-    bcc bp_axn
+    sbc MUL_A
+    sta MUL_HI
+mus_ok:
+    rts
+
+; Player term of this pass (see header): Wd = V_WDH:V_WDL, Wl = V_WLH:V_WLL.
+bv_player:
+    lda PX_L
     lsr
     lsr
     lsr
     lsr
-    jmp bp_axd
-bp_axn:
+    sta V_NX
+    lda PZ_L
     lsr
     lsr
     lsr
     lsr
-    ora #$f0
-bp_axd:
-    sta V_AX
-    lda PL_PZ,x
+    sta V_NZ
+    lda PX_L
+    asl
+    asl
+    asl
+    asl
+    sta V_U
+    lda PX_F
+    lsr
+    lsr
+    lsr
+    lsr
+    ora V_U
+    sta V_U                 ; u = (PX_L and 15) * 16 + (PX_F >> 4)
+    lda PZ_L
+    asl
+    asl
+    asl
+    asl
+    sta V_V
+    lda PZ_F
+    lsr
+    lsr
+    lsr
+    lsr
+    ora V_V
+    sta V_V
+    lda V_U                 ; depth: u * sin + v * cos
+    sta MUL_A
+    lda V_SIN
+    sta MUL_B
+    jsr mul_us
+    jsr bpl_first
+    lda V_V
+    sta MUL_A
+    lda V_COS
+    sta MUL_B
+    jsr mul_us
+    jsr bpl_second
+    ldy V_NX                ; + AS[PX_L >> 4] + AC[PZ_L >> 4]
+    lda V_RSL
+    clc
+    adc (PT_ASLO),y
+    sta V_WDL
+    lda V_RSH
+    adc (PT_ASHI),y
+    sta V_WDH
+    ldy V_NZ
+    lda V_WDL
+    clc
+    adc (PT_ASLO+8),y
+    sta V_WDL
+    lda V_WDH
+    adc (PT_ASHI+8),y
+    sta V_WDH
+    lda V_U                 ; lateral: u * cos + v * (-sin)
+    sta MUL_A
+    lda V_COS
+    sta MUL_B
+    jsr mul_us
+    jsr bpl_first
+    lda V_V
+    sta MUL_A
+    lda V_NSIN
+    sta MUL_B
+    jsr mul_us
+    jsr bpl_second
+    ldy V_NX                ; + AC[PX_L >> 4] - AS[PZ_L >> 4]
+    lda V_RSL
+    clc
+    adc (PT_ASLO+8),y
+    sta V_WLL
+    lda V_RSH
+    adc (PT_ASHI+8),y
+    sta V_WLH
+    ldy V_NZ
+    lda V_WLL
     sec
-    sbc PZ_L
-    bcc bp_azn
-    lsr
-    lsr
-    lsr
-    lsr
-    jmp bp_azd
-bp_azn:
-    lsr
-    lsr
-    lsr
-    lsr
-    ora #$f0
-bp_azd:
-    sta V_AZ
-    ; depth = RS[RX] + AS[AX] + RC[RZ] + AC[AZ]
-    ldy V_RX
-    lda RS_LO,y
+    sbc (PT_ASLO),y
+    sta V_WLL
+    lda V_WLH
+    sbc (PT_ASHI),y
+    sta V_WLH
+    rts
+
+; ACC = (first product + 16) + 32768 (a signed value made unsigned by flipping bit 15).
+bpl_first:
+    lda MUL_LO
+    clc
+    adc #16
     sta V_ACCL
-    lda RS_HI,y
+    lda MUL_HI
+    adc #0
+    eor #$80
     sta V_ACCH
-    ldy V_AX
+    rts
+
+; ACC + (second product + 32768) = P1 + P2 + 16 + 65536 as a 17 bit unsigned number
+; (carry = bit 16): the result V_RSH:V_RSL = (P1 + P2 + 16) >> 7 = (that >> 7) - 512.
+bpl_second:
     lda V_ACCL
     clc
-    adc AS_LO,y
+    adc MUL_LO
+    sta V_ACCL
+    lda MUL_HI
+    eor #$80
+    adc V_ACCH
+    sta V_ACCH
+    lda #0
+    rol                     ; bit 16
+    sta V_RSH
+    lda V_ACCL
+    asl                     ; carry = bit 7
+    lda V_ACCH
+    rol                     ; A = bits 14..7, carry = bit 15
+    sta V_RSL
+    rol V_RSH               ; 2 * bit 16 + bit 15
+    lda V_RSH
+    sec
+    sbc #2
+    sta V_RSH
+    rts
+
+; Survivors: the pillar terms of every pillar of the list that passes the coarse cull
+; (see header), into SV_*, V_SVN = their number. Needs the table pointers (tb_ptr).
+bv_terms:
+    lda #0
+    sta V_SVN
+    sta V_J
+    lda pl_count
+    bne bt_loop
+    rts
+bt_loop:
+    ldx V_J
+    ldy PL_CI,x             ; coarse cull: is the heading inside the arc of this cell?
+    lda heading
+    sec
+    sbc arc_start,y
+    cmp arc_len,y
+    beq bt_in
+    bcc bt_in
+    jmp bt_next
+bt_in:
+    ldy PL_RX,x             ; cell part: depth RS[RX] + RC[RZ], lateral RC[RX] - RS[RZ]
+    lda (PT_RLO),y
+    sta V_DL
+    lda (PT_RHI),y
+    sta V_DH
+    lda (PT_RLO+8),y
+    sta V_ACCL
+    lda (PT_RHI+8),y
+    sta V_ACCH
+    ldy PL_RZ,x
+    lda V_DL
+    clc
+    adc (PT_RLO+8),y
+    sta V_DL
+    lda V_DH
+    adc (PT_RHI+8),y
+    sta V_DH
+    lda V_ACCL
+    sec
+    sbc (PT_RLO),y
     sta V_ACCL
     lda V_ACCH
-    adc AS_HI,y
+    sbc (PT_RHI),y
     sta V_ACCH
-    ldy V_RZ
+    ldy PL_AX,x             ; depth + AS[AX], lateral + AC[AX]
+    lda V_DL
+    clc
+    adc (PT_ASLO),y
+    sta V_DL
+    lda V_DH
+    adc (PT_ASHI),y
+    sta V_DH
     lda V_ACCL
     clc
-    adc RC_LO,y
+    adc (PT_ASLO+8),y
     sta V_ACCL
     lda V_ACCH
-    adc RC_HI,y
+    adc (PT_ASHI+8),y
     sta V_ACCH
-    ldy V_AZ
+    ldy PL_LX,x             ; depth + LS[LX], lateral + LC[LX]
+    lda V_DL
+    clc
+    adc (PT_ASLO),y
+    sta V_DL
+    lda V_DH
+    adc (PT_ASHI),y
+    sta V_DH
     lda V_ACCL
     clc
-    adc AC_LO,y
+    adc (PT_ASLO+8),y
     sta V_ACCL
     lda V_ACCH
-    adc AC_HI,y
-    sta V_ACCH          ; sum high byte: 0..63 keeps d in 0..127
-    cmp #64
-    bcs bp_end          ; behind (negative) or beyond 127 steps
-    asl V_ACCL
-    rol V_ACCH
+    adc (PT_ASHI+8),y
+    sta V_ACCH
+    ldy PL_AZ,x             ; depth + AC[AZ], lateral - AS[AZ]
+    lda V_DL
+    clc
+    adc (PT_ASLO+8),y
+    sta V_DL
+    lda V_DH
+    adc (PT_ASHI+8),y
+    sta V_DH
+    lda V_ACCL
+    sec
+    sbc (PT_ASLO),y
+    sta V_ACCL
     lda V_ACCH
-    sta V_D
+    sbc (PT_ASHI),y
+    sta V_ACCH
+    ldy PL_LZ,x             ; depth + LC[LZ], lateral - LS[LZ]
+    lda V_DL
+    clc
+    adc (PT_ASLO+8),y
+    sta V_DL
+    lda V_DH
+    adc (PT_ASHI+8),y
+    sta V_DH
+    lda V_ACCL
+    sec
+    sbc (PT_ASLO),y
+    sta V_ACCL
+    lda V_ACCH
+    sbc (PT_ASHI),y
+    sta V_ACCH
+    ldx V_SVN
+    lda V_DL
+    sta SV_DL,x
+    lda V_DH
+    sta SV_DH,x
+    lda V_ACCL
+    sta SV_LL,x
+    lda V_ACCH
+    sta SV_LH,x
+    inc V_SVN
+bt_next:
+    inc V_J
+    lda V_J
+    cmp pl_count
+    beq bt_end
+    jmp bt_loop
+bt_end:
+    rts
+
+; One survivor (index V_J) -> draw list: depth and lateral from the pillar term and the
+; player term, cull, project, insert.
+bv_pass:
+    ldx V_J
+    lda SV_DL,x
+    sec
+    sbc V_WDL
+    sta V_DL
+    lda SV_DH,x
+    sbc V_WDH
+    sta V_DH
+    bmi bp_rej              ; behind the player
     cmp #NEAR_D
-    bcc bp_end
-    ; lateral = RC[RX] + AC[AX] - RS[RZ] - AS[AZ]
-    ldy V_RX
-    lda RC_LO,y
-    sta V_ACCL
-    lda RC_HI,y
-    sta V_ACCH
-    ldy V_AX
-    lda V_ACCL
-    clc
-    adc AC_LO,y
-    sta V_ACCL
-    lda V_ACCH
-    adc AC_HI,y
-    sta V_ACCH
-    ldy V_RZ
-    lda V_ACCL
+    bcc bp_rej              ; nearer than 80 units
+    sta V_D
+    lda SV_LL,x
     sec
-    sbc RS_LO,y
+    sbc V_WLL
     sta V_ACCL
-    lda V_ACCH
-    sbc RS_HI,y
+    lda SV_LH,x
+    sbc V_WLH
     sta V_ACCH
-    ldy V_AZ
-    lda V_ACCL
-    sec
-    sbc AS_LO,y
-    sta V_ACCL
-    lda V_ACCH
-    sbc AS_HI,y
-    sta V_ACCH
-    clc
-    adc #64
-    bmi bp_end          ; sum outside -16384..16383
-    asl V_ACCL
-    rol V_ACCH
-    lda V_ACCH
-    sta V_LAT
-    bpl bp_abs          ; cull |lat| > d + 4 (see header)
+    bpl bp_abs              ; cull |lateral high byte| > (d>>1) + (d>>3) + 5 (see header)
     eor #$ff
 bp_abs:
     sta V_T
     lda V_D
+    lsr
+    sta V_T2
+    lsr
+    lsr
     clc
-    adc #4
+    adc V_T2
+    adc #5
     cmp V_T
-    bcc bp_end
+    bcc bp_rej
     jsr bv_project
-    bcc bp_end
+    bcc bp_rej
     jmp bv_insert
-bp_end:
+bp_rej:
     rts
 
-; Column span, clip, half height, colour. Out: carry set = visible;
-; V_LL first column, V_WID width, V_HALF, V_COLOR.
+; Column span, clip, half height, colour. In: D = V_DH:V_DL, lateral = V_ACCH:V_ACCL,
+; V_D. Out: carry set = visible; V_LL first column, V_RL last column, V_HALF,
+; V_COLOR (all ranges as in the header).
 bv_project:
-    lda V_LAT
-    sta MUL_A
-    ldx V_D
-    lda rcp_table,x
-    sta MUL_B
-    jsr mul_s8
-    ldy #4              ; arithmetic shift right by 4
-bpj_shift:
-    lda MUL_HI
+    lda V_DH            ; normalise D into 8192..16383, the lateral alike
+    cmp #64
+    bcc bpj_up
+    lsr V_DH            ; D >= 16384: one shift right
+    ror V_DL
+    lda V_ACCH
     cmp #$80
-    ror MUL_HI
-    ror MUL_LO
-    dey
-    bne bpj_shift
-    lda MUL_LO          ; left = offset + (20 - width/2)
+    ror
+    sta V_ACCH
+    ror V_ACCL
+    ldx #$ff
+    bne bpj_nd
+bpj_up:
+    ldx #0
+bpj_nl:
+    lda V_DH
+    cmp #32
+    bcs bpj_nd
+    asl V_DL
+    rol V_DH
+    asl V_ACCL
+    rol V_ACCH
+    inx
+    bne bpj_nl
+bpj_nd:
+    stx V_N
+    lda V_DL            ; index = (D high byte and 31) * 8 + D low byte >> 5
+    lsr
+    lsr
+    lsr
+    lsr
+    lsr
+    sta V_T
+    lda V_DH
+    and #31
+    asl
+    asl
+    asl
+    ora V_T
+    tay
+    sty V_IDX
+    lda RCP_LO,y
+    sta V_RCL
+    lda RCP_HI,y
+    sta V_RCH
+    lda V_ACCH          ; |lateral|
+    sta V_SGN
+    bpl bpj_ap
+    sec
+    lda #0
+    sbc V_ACCL
+    sta V_ACCL
+    lda #0
+    sbc V_ACCH
+    sta V_ACCH
+bpj_ap:
+    lda V_ACCH          ; c8 = LH*RH + ((LH*RL + LL*RH + 128) >> 8)
+    sta MUL_A
+    lda V_RCL
+    sta MUL_B
+    jsr mul_u8
+    lda MUL_LO
     clc
-    adc lbase_table,x
-    sta V_LL
+    adc #128
+    sta V_BL
     lda MUL_HI
     adc #0
-    sta V_LH
-    lda V_LL            ; right = left + width - 1
+    sta V_BH
+    lda V_ACCL
+    sta MUL_A
+    lda V_RCH
+    sta MUL_B
+    jsr mul_u8
+    lda V_BL
     clc
-    adc wm1_table,x
-    sta V_RL
-    lda V_LH
+    adc MUL_LO
+    lda V_BH
+    adc MUL_HI
+    sta V_BH
+    lda V_ACCH
+    sta MUL_A
+    lda V_RCH
+    sta MUL_B
+    jsr mul_u8
+    lda MUL_LO
+    clc
+    adc V_BH
+    sta V_C8L
+    lda MUL_HI
     adc #0
+    sta V_C8H
+    lda V_SGN
+    bpl bpj_cp
+    sec
+    lda #0
+    sbc V_C8L
+    sta V_C8L
+    lda #0
+    sbc V_C8H
+    sta V_C8H
+bpj_cp:
+    clc                 ; 644 + c8
+    lda V_C8L
+    adc #<644
+    sta V_C8L
+    lda V_C8H
+    adc #>644
+    sta V_C8H
+    lda V_N             ; hw = 5 * R >> (9 - n) from the table made by rcp_init:
+    asl                 ; low-byte page = $48 + 2n, high-byte page the next one
+    clc
+    adc #$48
+    sta V_HLP+1
+    clc
+    adc #1
+    sta V_HHP+1
+    ldy V_IDX
+    lda (V_HLP),y
+    sta V_QL
+    lda (V_HHP),y
+    sta V_QH
+    lda V_QL            ; half = (hw + 1) >> 1, at most 72 rows
+    clc
+    adc #1
+    sta V_T
+    lda V_QH
+    adc #0
+    lsr
+    ror V_T
+    cmp #1
+    bcs bpj_hcap
+    lda V_T
+    cmp #73
+    bcc bpj_hok
+bpj_hcap:
+    lda #72
+bpj_hok:
+    sta V_HALF
+    lda V_C8L           ; left = (644 + c8 - hw) >> 3
+    sec
+    sbc V_QL
+    sta V_LL
+    lda V_C8H
+    sbc V_QH
+    sta V_LH
+    ldy #3
+bpj_ls:
+    lda V_LH
+    cmp #$80
+    ror V_LH
+    ror V_LL
+    dey
+    bne bpj_ls
+    lda V_C8L           ; right = ((644 + c8 + hw) >> 3) - 1
+    clc
+    adc V_QL
+    sta V_RL
+    lda V_C8H
+    adc V_QH
+    sta V_RH
+    ldy #3
+bpj_rs:
+    lda V_RH
+    cmp #$80
+    ror V_RH
+    ror V_RL
+    dey
+    bne bpj_rs
+    lda V_RL
+    sec
+    sbc #1
+    sta V_RL
+    lda V_RH
+    sbc #0
     sta V_RH
     bmi bpj_gone        ; right < 0: off the left edge
     lda V_LH
     bmi bpj_lneg
     bne bpj_gone        ; left >= 256
     lda V_LL
-    cmp #40
+    cmp #160
     bcc bpj_lok
 bpj_gone:
     clc
@@ -516,20 +1312,12 @@ bpj_lok:
     lda V_RH
     bne bpj_rclip
     lda V_RL
-    cmp #40
+    cmp #160
     bcc bpj_rok
 bpj_rclip:
-    lda #39
+    lda #159
     sta V_RL            ; clip the right edge
 bpj_rok:
-    lda V_RL
-    sec
-    sbc V_LL
-    clc
-    adc #1
-    sta V_WID
-    lda half_table,x
-    sta V_HALF
     lda V_D
     cmp #COLOR_MID_D
     bcs bpj_far
@@ -558,10 +1346,10 @@ bv_insert:
     bcs bi_ret          ; not nearer than the farthest listed: drop the new one
     ldx #0
 bi_shift:
-    lda DL_COL+1,x
-    sta DL_COL,x
-    lda DL_WID+1,x
-    sta DL_WID,x
+    lda DL_L+1,x
+    sta DL_L,x
+    lda DL_R+1,x
+    sta DL_R,x
     lda DL_HALF+1,x
     sta DL_HALF,x
     lda DL_COLOR+1,x
@@ -580,10 +1368,10 @@ bi_find:
     cmp V_D
     bcs bi_place        ; entry before is as far or farther: stop here
     sta DL_DEPTH,x      ; move it up one place
-    lda DL_COL-1,x
-    sta DL_COL,x
-    lda DL_WID-1,x
-    sta DL_WID,x
+    lda DL_L-1,x
+    sta DL_L,x
+    lda DL_R-1,x
+    sta DL_R,x
     lda DL_HALF-1,x
     sta DL_HALF,x
     lda DL_COLOR-1,x
@@ -592,9 +1380,9 @@ bi_find:
     jmp bi_find
 bi_place:
     lda V_LL
-    sta DL_COL,x
-    lda V_WID
-    sta DL_WID,x
+    sta DL_L,x
+    lda V_RL
+    sta DL_R,x
     lda V_HALF
     sta DL_HALF,x
     lda V_COLOR
@@ -606,13 +1394,27 @@ bi_ret:
     rts
 
 ; Cache state. bv_head starts at 255 (heading starts at 0) so the first pass
-; builds the tables; bv_cx/bv_cz start at 0 (start cell is 128) so the first
-; pass scans.
+; points the tables; bv_cx/bv_cz start at 0 (start cell is 128) so the first
+; pass scans. bv_tv = 1: the survivors (SV_*) are valid for this heading and cell.
 bv_head:
     .byte $ff
 bv_cx:
     .byte 0
 bv_cz:
     .byte 0
+bv_lpxl:
+    .byte 0
+bv_lpzl:
+    .byte 0
+bv_lpxf:
+    .byte 0
+bv_lpzf:
+    .byte 0
+bv_ran:
+    .byte 0
+bv_tv:
+    .byte 0
 pl_count:
     .byte 0
+
+    .include "src/cullarc.inc"

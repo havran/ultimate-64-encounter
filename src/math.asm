@@ -73,37 +73,33 @@ mi_nextn:
     bne mi_loop
     rts
 
-; Signed 8 bit x signed 8 bit -> signed 16 bit.
-; In:  MUL_A, MUL_B = two's complement bytes, full range -128..127 is valid
-;      (-128 * -128 = 16384 works).
-; Out: MUL_HI:MUL_LO = product (two's complement). MUL_A and MUL_B unchanged.
-; Clobbers A, Y, MUL_TMP. Uses a*b = f(a+b) - f(|a-b|) on the unsigned bytes,
-; then corrects the high byte for negative operands:
-; signed = unsigned - 256*(b if a<0) - 256*(a if b<0).
-mul_s8:
+; Unsigned 8 bit x unsigned 8 bit -> 16 bit (M2.4b, also the core of mul_s8).
+; In: MUL_A, MUL_B. Out: MUL_HI:MUL_LO. MUL_A and MUL_B unchanged. Clobbers A, Y.
+; Uses a*b = f(a+b) - f(|a-b|).
+mul_u8:
     lda MUL_A
     clc
     adc MUL_B
     tay
-    bcs ms_big
+    bcs mu_big
     lda SQ_LO,y
     sta MUL_LO
     lda SQ_HI,y
     sta MUL_HI
-    jmp ms_diff
-ms_big:
+    jmp mu_diff
+mu_big:
     lda SQ_LO+256,y
     sta MUL_LO
     lda SQ_HI+256,y
     sta MUL_HI
-ms_diff:
+mu_diff:
     lda MUL_A
     sec
     sbc MUL_B
-    bcs ms_abs
+    bcs mu_abs
     eor #$ff
     adc #1              ; carry is clear here
-ms_abs:
+mu_abs:
     tay
     lda MUL_LO
     sec
@@ -112,6 +108,17 @@ ms_abs:
     lda MUL_HI
     sbc SQ_HI,y
     sta MUL_HI
+    rts
+
+; Signed 8 bit x signed 8 bit -> signed 16 bit.
+; In:  MUL_A, MUL_B = two's complement bytes, full range -128..127 is valid
+;      (-128 * -128 = 16384 works).
+; Out: MUL_HI:MUL_LO = product (two's complement). MUL_A and MUL_B unchanged.
+; Clobbers A, Y, MUL_TMP. Uses a*b = f(a+b) - f(|a-b|) on the unsigned bytes,
+; then corrects the high byte for negative operands:
+; signed = unsigned - 256*(b if a<0) - 256*(a if b<0).
+mul_s8:
+    jsr mul_u8
     lda MUL_A           ; a < 0: high byte -= b
     bpl ms_bpos
     lda MUL_HI
