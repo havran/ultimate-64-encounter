@@ -37,7 +37,7 @@ def load_arc(path):
     text = open(path).read()
     def part(label):
         p = text.split(label + ":\n")[1]
-        return [int(v, 16) for v in re.findall(r"\$([0-9a-fA-F]{2})", p)][:81]
+        return [int(v, 16) for v in re.findall(r"\$([0-9a-fA-F]{2})", p)][:225]
     return part("arc_start"), part("arc_len")
 
 
@@ -98,7 +98,7 @@ def run(args):
             cnt["asserts"] += 1
             worst["assert"] = (rx, rz, ppx, ppz, pxl, pxf, pzl, pzf, b, s_off)
             continue
-        ci = (rz + 4) * 9 + rx + 4
+        ci = (rz + 7) * 15 + rx + 7   # M2.7: 15 x 15 table
         arc_ok = ((b - st[ci]) & 255) <= ln[ci]
         drawn = False
         if res is not None and arc_ok:

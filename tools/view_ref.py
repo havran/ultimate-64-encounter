@@ -30,7 +30,12 @@ import re
 import sys
 
 # keep in sync with src/project.asm / src/world.asm
-VIEW_RADIUS = 4
+# M2.7: the view radius is 4 cells (stock) or 7 cells (turbo); the environment variable VIEWREF_R (or the
+# argument radius of build_view) chooses it, default 4. The window is the full square for 4 and the
+# circle a*a + b*b < 64 for 7 (WIN_W: per row |b| the largest |a|, src/project.asm win_w): the cell part
+# of depth and lateral then stays below 2048 units, so the 16 bit sums cannot wrap in the cell part.
+VIEW_RADIUS = int(os.environ.get("VIEWREF_R", "4"))
+WIN_W = {4: [4, 4, 4, 4, 4], 7: [7, 7, 7, 7, 6, 6, 5, 3]}
 MAX_DRAW = 16
 NEAR_D = 2              # M2.5: 32 units (was 5 = 80); depth 32..63.99 is normalisation n = 4
 COLOR_NEAR_D, COLOR_MID_D = 25, 50
@@ -237,7 +242,7 @@ def project_dl(depth, lat, hf=0, cull=True):
             if n == 4:
                 return None      # M2.5: would need n = 5 (depth below 32 units): never visible
             dn, ln, n = dn << 1, ln << 1, n + 1
-        assert -1 <= n <= 4 and 8192 <= dn < 16384, (depth, lat, hf, dn, n)
+        assert -2 <= n <= 4 and 8192 <= dn < 16384, (depth, lat, hf, dn, n)   # M2.7: n = -2 (D >= 2000 units)
     r = RCP[((dn >> 8) & 31) * 8 + ((dn & 255) >> 5)]
     mag = abs(ln)
     lh, ll = mag >> 8, mag & 255
@@ -254,7 +259,7 @@ def project_dl(depth, lat, hf=0, cull=True):
     return left, right, half, d, c8, 2 * hw, 4 * hw
 
 
-def build_view(pxh, pxl, pzh, pzl, heading, pxf=0, pzf=0, hf=0, base=None):
+def build_view(pxh, pxl, pzh, pzl, heading, pxf=0, pzf=0, hf=0, base=None, radius=None):
     """base (M2.4h): the base heading of the cached terms (bv_head on the C64); the view is then
     that of the heading `heading` + hf / 256, computed as base + the signed offset s."""
     if base is not None:
@@ -262,14 +267,16 @@ def build_view(pxh, pxl, pzh, pzl, heading, pxf=0, pzf=0, hf=0, base=None):
         assert o in (0, -1), (heading, base)
         heading, hf = base, o * 256 + hf
     dl = []  # entries: [col, wid, half, color, depth]
-    for rz in range(2 * VIEW_RADIUS + 1):
-        cz = (pzh - VIEW_RADIUS + rz) & 255
-        for rx in range(2 * VIEW_RADIUS + 1):
-            cx = (pxh - VIEW_RADIUS + rx) & 255
+    R = radius or VIEW_RADIUS
+    for rz in range(2 * R + 1):
+        cz = (pzh - R + rz) & 255
+        w = WIN_W[R][abs(rz - R)]
+        for rx in range(R - w, R + w + 1):
+            cx = (pxh - R + rx) & 255
             p = pillar_at(cx, cz)
             if p is None:
                 continue
-            res = project(rx - VIEW_RADIUS, rz - VIEW_RADIUS, p[0], p[1], pxl, pxf, pzl, pzf, heading, hf)
+            res = project(rx - R, rz - R, p[0], p[1], pxl, pxf, pzl, pzf, heading, hf)
             if res is None:
                 continue
             left, right, half, d = res[:4]
@@ -408,7 +415,7 @@ if __name__ == "__main__":
     a = [int(v, 0) for v in sys.argv[1:8]]
     hfr = int(sys.argv[9], 0) if len(sys.argv) > 9 else 0
     basearg = int(sys.argv[10], 0) if len(sys.argv) > 10 else None   # M2.4h: base heading (bv_head)
-    dl = build_view(*a, hf=hfr, base=basearg)
+    dl = build_view(*a, hf=hfr, base=basearg)   # radius from VIEWREF_R (default 4)
     print("count", len(dl))
     for n, name in enumerate(("l", "r", "half", "color", "depth")):
         print("%-5s" % name, " ".join("%02x" % e[n] for e in dl))

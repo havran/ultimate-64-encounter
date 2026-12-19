@@ -1451,3 +1451,108 @@ right, 40 ticks left): PAL 1 MHz half every window 25, NTSC 1 MHz half every win
 - The sliding walk at 6 MHz full rate, and the sliding walk on NTSC (not measured).
 - Mirror rows for states other than 4; the lh clamp path was not shown to be reached on the C64.
 - The draw order by script (argument only).
+
+## M2.7 longer view with turbo
+
+Goal: a view radius of 7 cells with turbo (4 cells at 1 MHz as before), F3 stepping through the turbo speeds, correct at any
+speed from 1 to 64 MHz. All numbers are measured in X64 IDE (PAL and NTSC profiles) unless marked estimate or simulation.
+
+### What changed
+- Radius is chosen at run time in `build_view` from `turbo_on` (`bv_lturbo`, `view_r`, `view_n`, `win_off`). A change sets the
+  radius and rescans the whole window in a pass of its own; the draw list stays until the next pass.
+- Radius 4 keeps the full 9 x 9 square, radius 7 is the circle a*a + b*b < 64 (193 of 225 cells, row half widths 3 5 6 6 7 7 7 7 7 7 7 6
+  6 5 3). The cell part of depth and lateral stays below 2048 units, so the 16 bit sums (units * 16) cannot wrap for any listed pillar;
+  a pillar beyond that wraps and is rejected by the `bmi` depth test or the lateral cull (a wrapped lateral always gives |lh| >= 111
+  against a cull bound of at most 83). A full 15 x 15 square would not fit the 64 entry list (at least 63 pillars); the circle peaks at 57.
+- Tables: reciprocal table moved to `$3e00/$3f00`, new half-width table n = -2 at `$4400/$4500` (depth near 2048 units can need it),
+  arc table 15 x 15 (450 bytes), RS tables 15 entries a heading, row tables `rw_*` (96 bytes). See `docs/MEMORY.md`.
+- Pace: F3 steps 1 -> 6 -> 12 -> 24 -> 48 -> 64 -> 1 MHz, but only speeds that `turbo_check` measured at start are offered (candidates 12,
+  24, 48, 64 are tested; a candidate counts when the measured MHz is within 1/8 of nominal). X64 IDE caps `$d031` at 6 MHz, so
+  here the list is 1 and 6 only; the 12..64 entries could not be run.
+- Build: 10796 bytes (was 10064), ends at `$322c`, 0 errors, 0 warnings.
+
+### `$d031` speed indexes (source: X64 IDE Help topic c64-ultimate and `generated/c64u.inc` `X64_C64U_MHZ_*`, both agree)
+1 MHz 0, 2 MHz 1, 3 MHz 2, 4 MHz 3, 6 MHz 4, 8 MHz 5, 10 MHz 6, 12 MHz 7, 14 MHz 8, 16 MHz 9, 20 MHz 10, 24 MHz 11, 32 MHz 12,
+40 MHz 13, 48 MHz 14, 64 MHz 15. Bit 7 (badlines off) is never set. The Help says the resident C64 in X64 IDE supports 1, 2, 3, 4 and 6
+MHz only and `$d031` reads back capped at 6 MHz.
+
+### Why 12 to 64 MHz should work (reasoning, not tested)
+- Every raster poll waits for a raster LINE (`$d012`), not a cycle count, so it is speed independent. IRQ handlers cannot run twice in one
+  line because each acknowledges `$d019`, and the turbo exit `irq_done_t` reads `$d019` back after the write.
+- The measuring loop counts in units of the video standard's 1 MHz clock in 16 bit: 51 360 ticks at 1 MHz, about 790 at 64 MHz (no
+  overflow, about 0.13 % resolution). A 64 MHz reading is about 65 on PAL and 63 on NTSC, hence the 1/8 tolerance.
+- CIA and VIC register accesses take at least one 1 MHz bus slot at any speed; the joystick sample ORs four reads of `$dc00` and the
+  keyboard scan three reads of `$dc01` (active low, so OR) to let the lines settle. The stock handlers are untouched.
+- The one cycle sensitive spot is the `dex; bne` loop `tu_m1` (a taken branch that crosses a page adds a cycle): it is at `$2aa6`, no
+  page crossing (read from memory in the final build).
+- Not covered: what a real Ultimate does with `$d031` above 6 MHz. The user should look at the HUD speed digits and PASS/S after each F3 step.
+
+### Checks before the C64 runs
+- Pillar list maximum over all 65536 start cells at radius 7: 57 (mean 39.19). 64 entries are enough.
+- `tools/far_check.py`: 12.8 million simulated states at radius 7 (4 runs of 3.2M, required distance 1792 units): 0 pillars missing
+  within 1792 units (window, arc, near, lateral and clip counters all 0), 0 ghosts, largest edge error 2 px (a single state above 1 px in
+  two runs). The deepest drawn pillar is about 2080 units (unrotated depth cull plus the heading fraction). Misses beyond 1792 units
+  (about 80 000 a run) are not required.
+- Arc table: the radius 4 window of the 15 x 15 table equals the old 9 x 9 table (0 differing cells); `gen_cullarc.py check()` (restricted
+  to the circle): 0 pillars lost.
+- `tools/jitter_check.py new 1 turn 4000` with `JITTER_DIST=1000,1900 JITTER_BAND=1000,1900 VIEWREF_R=7` (far pillars while turning; the
+  `JITTER_DIST` variable is new): 193 362 edge steps, 0 reversals, 0 stalls in 119 010 centre steps, largest step error 1.40 px,
+  evenness 2 px, width step error 1.19 px.
+
+### C64 against `tools/view_ref.py` (X64 IDE, byte for byte)
+| # | Machine | Radius | State | What was compared | Result |
+|---|---|---|---|---|---|
+| 1 | PAL 6 MHz | 7 | start, heading 00, 6 pillars to depth key 106 (about 1700 units) | draw list | PASS |
+| 2 | PAL 6 MHz | 7 | after 4 cells in x and 3 in z (incremental scans), 7 pillars, depth key 98 | draw list, top 9 rows of both buffers, 4 combined characters | PASS |
+| 3 | PAL 6 MHz | 7 | PX 8386, PZ 8878 h 04, 6 pillars, depth key 113 | draw list | PASS |
+| 4 | PAL 6 MHz | 7 | PX 8835, PZ 88b2 h 37, 7 pillars, depth key 112 | draw list | PASS |
+| 5 | PAL 6 -> 1 -> 6 MHz | 4 then 7 | PX 8424, PZ 8419 h 20: radius 4 after F3 (4 pillars), radius 7 after F3 again (6 pillars) | draw list both; radius 7 also screens and 2 combined characters | PASS, PASS |
+| 6 | PAL 1 MHz | 4 | PX 841c, PZ 8874 h 0d, 2 pillars | draw list | PASS |
+| 7 | NTSC 6 MHz | 7 | PX 8387, PZ 836d h 15, 9 pillars, depth key 121 | draw list, both buffers, 6 combined characters | PASS |
+| 8 | NTSC 6 MHz | 7 | PX 81a6, PZ 8801 h f6, 10 pillars, depth key 112 | draw list | PASS |
+
+- A first run of state 5 at radius 4 failed: the draw list still held 7 pillars of radius 7 because the radius switch did not set the
+  flags for `bne bvr_t` (the `cmp` in `build_view` left Z = 0). Fixed with a `tax` in `bv_rad`; the table above is from the fixed build.
+- Not obtained: a state timed to be the very first pass after a cell crossing (states 2 to 8 were reached by walking over several cells,
+  so every one went through the incremental ring scan), and a diagonal crossing (the walk does not produce one on demand).
+- The compare used the build before the row table change below for states 1 to 6; states 7 and 8 were taken with the build that has it
+  (but before the probe was removed); the final build (probe removed, comments changed) was only run for the captures.
+
+### Speed, 60 s S-curve walk (hook in `joy_tick`: 128 ticks up + left, 128 ticks up + right, from the start position)
+Windows are the HUD windows (PASS/S, 50 ticks), logged each second. The 6 MHz rows were measured with a timing probe (CIA 1 timer A, real
+1 MHz clock; the probe costs about 0.5 ms a pass at 1 MHz) and before the row table change below. The 1 MHz rows marked "light" were
+measured afterwards without timing marks.
+
+| Machine | Rate | Windows | Min | Mean | Passes (frames per pass) |
+|---|---|---|---|---|---|
+| PAL 6 MHz, radius 7 | full | 60 | 50 | 50.0 | 3305 x 1 frame |
+| NTSC 6 MHz, radius 7 | full | 60 | 50 | 50.0 | 2717 x 1 frame, 678 x 2 frames (the pass after a tick-less frame) |
+| PAL 1 MHz, radius 4 (light) | half | 60 | 22 | 24.95 | 1817 x 2 frames, 6 x 3 frames, 2 x 1 (start) |
+| NTSC 1 MHz, radius 4 (light) | half | 60 | 25 | 29.8 | 1956 x 2 frames, 28 x 3 frames, 2 x 1 (start) |
+
+- 1 MHz before M2.7 (M2.6 table above): PAL min 23, mean 24.97, 1779 x 2 and 6 x 3; NTSC min 25, mean about 29.8, 1997 x 2 and 30 x 3.
+  The stock path did not get slower. A task note quoted "PAL every window 25" as the before figure; the M2.6 table says min 23 and
+  six 3-frame passes, and the six 3-frame passes (one window at 22) are the same stretch now: heading $F5 .. $EA turning continuously,
+  six consecutive passes with build_view 16.1 to 18.6 ms (measured, probe build) and a pass work of 39.7 to 50.9 ms, i.e. a heading change
+  with many pillars in view, not a crossing and not the new code.
+- Pass work at 6 MHz, radius 7 (CIA timer, without the wait for the flip): PAL 3305 passes, mean 4218 us, slowest 10 062 us (51 % of a
+  19 656 us frame); NTSC 3395 passes, mean 4227 us, slowest 10 564 us (62 % of a 17 095 us frame). Before M2.7, radius 4: mean 2217 us,
+  slowest 5773 us. Not split further into first pass, heading change and crossing.
+- Cell crossing cost (build_view of a pass that crossed a cell, 6 MHz, radius 7): PAL 106 crossings, mean 2087 us, max 5571 us; NTSC 108
+  crossings, mean 2085 us, max 5572 us. Largest build_view of a pass without crossing: 5285 us (PAL), 5286 us (NTSC). At 1 MHz, radius 4,
+  probe build: crossings NTSC mean 6597 us (105), max 14 015 us; PAL max 13 748 us (M2.5 had a 12 855 max for the scan pass).
+- The first 1 MHz timing run suggested the row prologue of `bs_rebuild` had grown by about 47 cycles a row (the half width came from a
+  |RZ - 7| lookup). It now uses four precomputed row tables (`rw_*`, 24 bytes each) and costs about 4 cycles a row more than before M2.7
+  (estimate, counted from the code). The light 1 MHz rows above are after this change.
+- Radius 5 at 1 MHz: not measured.
+
+### Captures
+PAL, the same spot (PX 80c1, PZ 82a9, heading 15): 6 MHz radius 7 shows 5 pillars (HUD `P $05`, `50 FPS 5 MHZ`, PASS/S 50), after F3
+1 MHz radius 4 shows only the near pair (`P $02`, `1 MHZ`). NTSC 6 MHz radius 7 at PX 80c1, PZ 82a2: 6 pillars (`P $06`), PASS/S 50.
+
+### Not done or not checked
+- 12 to 64 MHz (the IDE offers 1 and 6 only), and the real Ultimate. The F3 list for those speeds and the high speed hardening are
+  reasoned, not run.
+- `tools/near_check.py` still expects the old 81 entry arc table: not updated, not run for M2.7 (the radius 4 arcs are identical, checked).
+- A state right after a crossing on purpose and a diagonal crossing (see above).
+- Docstrings of `tools/view_ref.py` still say "-4..4" in places.

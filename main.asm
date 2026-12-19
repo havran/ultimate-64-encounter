@@ -27,11 +27,16 @@
 ;                     two slots per buffer (SV_*, src/view.asm); M2.4h round 2:
 ;                     $4300-$430f MT_LIST (pillars whose top row is mirrored by
 ;                     mirror_top), $4310-$431f MR_LIST (pillars mirrored as a rectangle)
-;   $4400-$45ff       M2.4b reciprocal table of the projection (RCP_LO $4400, RCP_HI
-;                     $4500), generated at start by rcp_init (src/project.asm)
-;   $4600-$4fff       M2.4b half-width tables hw[n][i] = 5 R >> (9 - n), n = -1..3,
-;                     a low and a high page each, also made by rcp_init (n = 4, M2.5, is
-;                     at $fc00 / $fd00, see below)
+;   $3e00-$3fff       M2.7: reciprocal table of the projection (RCP_LO $3e00, RCP_HI
+;                     $3f00; was $4400), generated at start by rcp_init (src/project.asm).
+;                     The code must stay below $3e00 (M2.7 build: ends near $322d)
+;   $4400-$4fff       M2.4b half-width tables hw[n][i] = 5 R >> (9 - n), n = -2..3,
+;                     a low and a high page each, also made by rcp_init (M2.7: n = -2,
+;                     view radius 7, is at $4400 / $4500; n = 4, M2.5, is at $fc00 /
+;                     $fd00, see below)
+;   M2.7: the pillar cell index is RZ * 15 + RX (arc table cullarc.inc: 225 entries each of
+;                     arc_start / arc_len, 450 bytes in the data tail); radius 4 uses the
+;                     middle 9 x 9 of it, radius 7 the circle a*a + b*b < 64 (193 cells)
 ;   M2.4c: $5000-$535f  sin_table (320), hash_table (256), coll_recip (96+), copied at
 ;                     start from the PRG end (sin_src/hash_src/coll_src)
 ;   M2.4c: $5400-$b3ff  per-heading product tables of all 256 headings, built at start by
@@ -193,7 +198,7 @@ start:
     jsr flip_charset
     jsr detect_video
     jsr mul_init
-    jsr rcp_init            ; M2.4b reciprocal table at $4400 (src/project.asm)
+    jsr rcp_init            ; M2.4b reciprocal table at $3e00 (M2.7), half-width tables (src/project.asm)
     jsr tb_init             ; M2.4c heading tables $5400-$b3ff (src/project.asm)
     jsr rot_init            ; M2.4g quarter-square tables of the turn $f800-$fbff (src/project.asm)
     jsr world_init

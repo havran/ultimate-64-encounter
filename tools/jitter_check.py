@@ -411,7 +411,8 @@ if __name__ == "__main__":
         extra = (130, 78.0, 140.0, (45.0, 100.0)) if mode == "nturn" else ()
         if mode == "turn" and os.environ.get("JITTER_BAND"):    # e.g. "80,1e9": only ticks of that true depth
             lo, hi = os.environ["JITTER_BAND"].split(",")
-            extra = (130, 120.0, 1100.0, (float(lo), float(hi)))
+            dlo, dhi = os.environ.get("JITTER_DIST", "120,1100").split(",")    # M2.7: far pillars, e.g. "1000,1900"
+            extra = (130, float(dlo), float(dhi), (float(lo), float(hi)))
         with Pool(nproc) as pool:
             rs = pool.map(_turn_part, [(which, 1000 + i, per) + extra for i in range(nproc)])
         st, wh = merge_turn(rs)

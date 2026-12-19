@@ -97,7 +97,7 @@ it_wait2:
     cmp $d012
     bcs it_wait2
     stx $d018
-    jmp irq_done
+    jmp irq_done_t          ; M2.7: turbo exit (acknowledge read back)
 
 irq_horizon:
     pha
@@ -228,7 +228,7 @@ iht_wait2:
     cmp $d012
     bcs iht_wait2           ; loops while SPLIT_HORIZON >= raster line
     stx $d018
-    jmp irq_done
+    jmp irq_done_t
 
 irq_hud_t:
     pha
@@ -251,7 +251,54 @@ iut_wait2:
     cmp $d012
     bcs iut_wait2
     stx $d018
-    jmp hud_tail
+    ; falls through into hud_tail_t
+
+; M2.7 turbo tail of the HUD interrupt: the same work as hud_tail / irq_tick / irq_done above, with two
+; changes for a fast CPU (every I/O access takes at least one 1 MHz bus slot, whatever the CPU speed,
+; but the instructions between two accesses take almost no time at 12-64 MHz):
+;  * joystick: after $dc00 = $ff the port lines need time to rise (the keyboard column the main loop
+;    may have driven low); the port is read four times and the bytes are ORed (active low: a line counts
+;    as pressed only when it reads low every time), so a line that has not risen yet cannot show a press;
+;  * acknowledge: $d019 is read back after the write, so the VIC has dropped its interrupt line before
+;    RTI re-enables interrupts (no second entry into the same handler within the raster line).
+hud_tail_t:
+    lda speed_req
+    beq htt_no_speed
+    jsr speed_apply
+htt_no_speed:
+    inc frame_count
+    lda video_ntsc
+    beq irq_tick_t
+    inc ntsc_frame
+    lda ntsc_frame
+    cmp #6
+    bne irq_tick_t
+    lda #0
+    sta ntsc_frame
+    beq irq_done_t          ; always taken: this NTSC frame has no tick
+irq_tick_t:
+    lda #$ff
+    sta $dc00
+    ldx ticks_in
+    inx
+    txa
+    and #$0f
+    tax
+    lda $dc00
+    ora $dc00
+    ora $dc00
+    ora $dc00
+    sta joy_buf,x
+    lda kb_row              ; scan_keys may be reading its keyboard row right now
+    sta $dc00
+    inc ticks_in
+irq_done_t:
+    lda #$ff
+    sta $d019
+    lda $d019               ; read back: the acknowledge has reached the VIC
+    ldx irq_x
+    pla
+    rti
 
 irq_x:
     .byte 0

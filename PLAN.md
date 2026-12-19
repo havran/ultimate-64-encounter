@@ -128,7 +128,7 @@ All measured in X64 IDE unless marked.
 
 ## M2 details (next)
 
-Done so far: 1, 2, 3, 3b-3h, 5 and the pillar spacing (checkerboard cells), 4; next 7.
+Done so far: 1, 2, 3, 3b-3h, 5 and the pillar spacing (checkerboard cells), 4, 7; next 6.
 
 1. Partial characters for pillar edges (left/right) and ends (top/bottom), generated tables;
    Python reference for the screen it should produce.
@@ -174,6 +174,12 @@ Done so far: 1, 2, 3, 3b-3h, 5 and the pillar spacing (checkerboard cells), 4; n
    12, 24, 48, 64 MHz) to find the lowest one that holds 50 fps in heavy scenes; X64 IDE
    emulates up to 6 MHz, the rest is checked on the real Ultimate. Seeing further is an
    advantage for turbo players: let the radar (M3) even it out.
+   Built 2026-12-19 (M2.7): circle of 7 cells with turbo, 9x9 cells at 1 MHz; at 6 MHz 50 fps
+   in every second, slowest pass about half a frame on PAL (X64 IDE). F3 offers only speeds
+   measured at start: the real Ultimate 64-II delivers all of 6, 12, 24, 48 and 64 MHz (speed
+   list read over REST), 50 FPS and PASS/S 50 at 6 MHz at the start position. Open: how the
+   picture and PASS/S hold at 12-64 MHz (X64 IDE stops at 6 MHz); radius 5 at 1 MHz was not
+   measured.
 
 ## Open questions
 

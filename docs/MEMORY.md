@@ -1,4 +1,4 @@
-# Memory layout (M2.5, VIC bank 3)
+# Memory layout (M2.7, VIC bank 3)
 
 All VIC data lives in VIC bank 3 (`$c000-$ffff`, `$dd00` bits 0-1 = `%00`), so the code can grow
 from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.asm`.
@@ -6,12 +6,13 @@ from `$0801` up to `$3fff`. Reference copy of the comment at the top of `main.as
 | Range | What | Notes |
 |---|---|---|
 | `$0400-$07ff` | free | was the HUD screen |
-| `$0801-$2f4f` | BASIC stub, code, variables, data tail | measured (X64 IDE build): PRG 10064 bytes (M2.5) |
-| after the code | data tail (sin 320, hash 256, collision reciprocal 80, `cullarc`) | loads last; `copy_tables` moves sin/hash/coll to `$5000` first thing at start |
-| `$2f51-$3fff` | free, code room | 4271 bytes; the tail follows the code (it may load over `$4000+`, which is fine: it is only read by `copy_tables`, and must end below `$5000`) |
+| `$0801-$322c` | BASIC stub, code, variables, data tail | measured (X64 IDE build): PRG 10796 bytes (M2.7; was 10064 at M2.5) |
+| after the code | data tail (sin 320, hash 256, collision reciprocal 80, `cullarc` 450 since M2.7: 225 entries each of `arc_start` / `arc_len`) | loads last; `copy_tables` moves sin/hash/coll to `$5000` first thing at start |
+| `$322d-$3dff` | free, code room (M2.7: the code must stay below `$3e00`) | 3027 bytes; the tail follows the code (it may load over `$4000+`, which is fine: it is only read by `copy_tables`, and must end below `$5000`) |
 | `$4000-$42ff` | ring cache of the pillar cells, saved draw lists (M2.4h: two slots per buffer, `$4200-$42ff`) | `RING_PX/PZ`, `SV_L/R/HALF/COL` |
 | `$4300-$431f` | M2.4h round 2: `MT_LIST` `$4300` (16 pillar indices whose top row `mirror_top` copies to the bottom half), `MR_LIST` `$4310` (16 indices mirrored as a rectangle by `mirror_new`) | `MT_LIST`, `MR_LIST` |
-| `$4400-$4fff` | reciprocal and half-width tables | `rcp_init` |
+| `$3e00-$3fff` | M2.7: reciprocal table `RCP_LO $3e00`, `RCP_HI $3f00` (was `$4400/$4500`) | `rcp_init` |
+| `$4400-$4fff` | half-width tables hw[n] for n = -2..3, low and high page each (M2.7: n = -2 at `$4400/$4500`, n = -1 `$4600/$4700`, 0 `$4800/$4900`, 1 `$4a00/$4b00`, 2 `$4c00/$4d00`, 3 `$4e00/$4f00`) | `rcp_init` |
 | `$5000-$535f` | sin, hash, collision reciprocal | copied from the PRG tail |
 | `$5400-$b3ff` | per-heading product tables (24 KB) | `tb_init` |
 | `$b400-$b5ff` / `$b600-$b7ff` | `SQ_LO` / `SQ_HI` | was `$c000/$c200` |
@@ -64,3 +65,5 @@ M2.4h round 2 (redraw): zero page `$5e` `RD_T`, `$69` `MT_N`, `$6a` `P_STOP` (co
 M2.4i (frame rate option): no address changes and no zero page. New file `src/pace.asm` (code and about 30 bytes of variables: `pace`, `pace_full`, `fr_since`, `pass_go`, `cpu_mhz`, `turbo_on`, `tu_mhz`, `speed_req`, `keys_down`, `keys_now`, `kb_row`, and `joy_buf` (16 bytes, src/input.asm), `vec_hz`, `vec_hud`, `tu_*`); turbo IRQ handlers `irq_horizon_t` / `irq_hud_t` at the end of `src/irq.asm`. Registers written: `$d031` (turbo speed), `$dc02` / `$dc03` / `$dc00` (CIA 1 port directions and `$ff`, for the F1 / F3 scan). The clean build is 10033 bytes (measured, X64 IDE, was 9228), 0 errors, 0 warnings.
 
 M2.5 (near limit): the half-width table of normalisation n = 4 (depth 32-64 units) is at `$fc00` (low bytes) and `$fd00` (high bytes), made by `rcp_init`; `$fc00-$fff9` was free before, `$fe00-$fff9` (506 bytes) still is. The collision table `colltab.inc` is now 80 entries (COLL_R 80, was 96) and `cullarc.inc` was regenerated (D0 = 30 units); both live in the data tail, no address changes. The clean build is 10064 bytes (measured, X64 IDE, was 10033), 0 errors, 0 warnings.
+
+M2.7 (longer view with turbo): view radius 4 cells at 1 MHz, 7 cells with turbo (the circle a*a + b*b < 64, 193 of 225 cells). The reciprocal table moved to `$3e00/$3f00` and the half-width table for normalisation n = -2 (depth near 2048 units, where the rotation can push D over 16384 again) took its old place at `$4400/$4500`. `src/cullarc.inc` is now 15 x 15 (cell index `PL_CI` = RZ * 15 + RX, cell offsets stored + 7); the 9 x 9 window of radius 4 is its middle, with identical arcs (checked: 0 differing cells). The per-heading `RS` product tables hold 15 entries per heading (`32 * (j - 7) * q`), 16 bytes a heading, same 24 KB region. New zero page `V_K $ba` (row table index while the pillar list is rebuilt). New variables in `src/project.asm`: `bv_lturbo`, `view_r`, `view_n`, `win_off` and the row tables `rw_w`, `rw_rx0`, `rw_w1`, `rw_rb` (24 bytes each: 9 rows of radius 4, then 15 rows of radius 7). `src/pace.asm`: the speed list `sp_n`, `sp_cur`, `sp_reg`, `sp_mhz` (4 + 1 entries) and the candidate table `tus_reg` / `tus_mhz`. The pillar list stays at 64 entries (`MAX_PILLARS`): the largest list in the radius 7 circle is 57 over all 65536 start cells (measured, tools/view_ref.py `pillar_at`). Clean build 10796 bytes (measured, X64 IDE, was 10064), ends at `$322c`.

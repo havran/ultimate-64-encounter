@@ -118,9 +118,18 @@
 ; $6c-$84 (M2.4b), $85-$a1 (M2.4c); $25-$27 belong to src/view.asm. mul_s8 / mul_u8 own
 ; $f0-$f4, pillar_at $eb-$ef.
 
-VIEW_RADIUS = 4         ; cells scanned around the player (R <= 4: d fits a byte)
+; M2.7 view radius: 4 cells at 1 MHz (the window is the full 9 x 9 square), 7 cells with turbo (a circle:
+; the cells with a*a + b*b < 64, rw_w below: 193 of 225 cells, at most 57 pillars in any of the 65536
+; start cells, measured with tools/view_ref.py pillar_at). The radius is chosen in build_view from turbo_on
+; (view_r, view_n, win_off) and a change rescans the whole window. Cell offsets are stored + 7 (RX, RZ =
+; 0..14), the arc table has 15 x 15 entries (cell index RZ * 15 + RX). Window limit: cell part of depth and
+; lateral = distance of the cell centres < 8 cells = 2048 units, so the 16 bit sums (units * 16) cannot
+; wrap in the cell part; a pillar whose final depth or lateral wraps (a true distance above 2047 units)
+; is rejected by bv_pass / the lateral cull (proof: tools/far_check.py, no ghost in 12.8 million states).
+VIEW_RADIUS = 4         ; stock radius (1 MHz)
+VIEW_RADIUS_T = 7       ; turbo radius
 MAX_DRAW = 16
-MAX_PILLARS = 64
+MAX_PILLARS = 64        ; list maximum measured: 57 (radius 7 circle, all 65536 start cells)
 NEAR_D = 2              ; M2.5: 32 units (was 5 = 80); depth 32..63 units is normalisation n = 4
 COLOR_NEAR_D = 25       ; d < 25 (400 units): black
 COLOR_MID_D = 50        ; d < 50 (800 units): grey 12, beyond: grey 11
@@ -144,8 +153,9 @@ PL_AX = $bb80
 PL_LX = $bbc0
 PL_AZ = $bc00
 PL_LZ = $bc40
-PL_CI = $bc80           ; cell index RZ * 9 + RX (arc table)
-S_RB = $a2              ; 9 * RZ of the row being listed (zero page)
+PL_CI = $bc80           ; cell index RZ * 15 + RX (arc table, M2.7: was RZ * 9 + RX)
+S_RB = $a2              ; 15 * RZ of the row being listed (zero page)
+V_K = $ba               ; M2.7: row table index of the row being listed (rw_*), zero page ($ba is free)
 SV_DL = $bd00
 SV_DH = $bd40
 SV_LL = $bd80
@@ -160,11 +170,11 @@ TB_RHI = $a400          ; $a400-$b3ff
 TB_ASHI_OFF = $20       ; high byte distance TB_ASLO -> TB_ASHI
 TB_RHI_OFF = $10        ; high byte distance TB_RLO -> TB_RHI
 
-RCP_LO = $4400          ; M2.4b reciprocal table, 256 entries (rcp_init)
-RCP_HI = $4500
-HW_BASE = $4000         ; half-width tables hw[n][i], 16 bit, pages $4600-$4fff:
-                        ; n = -1: lo $4600 hi $4700, 0: $4800/$4900, 1: $4a00/$4b00,
-                        ; 2: $4c00/$4d00, 3: $4e00/$4f00 (low page = $48 + 2n)
+RCP_LO = $3e00         ; M2.4b reciprocal table, 256 entries (rcp_init). M2.7: moved from $4400 (the pages
+RCP_HI = $3f00         ; $44 / $45 are now hw[-2]); the code and the data tail must end below $3e00
+HW_BASE = $4000         ; half-width tables hw[n][i], 16 bit, pages $4400-$4fff:
+                        ; n = -2 (M2.7): lo $4400 hi $4500, -1: $4600/$4700, 0: $4800/$4900,
+                        ; 1: $4a00/$4b00, 2: $4c00/$4d00, 3: $4e00/$4f00 (low page = $48 + 2n)
 HW4_LO = $fc00         ; M2.5: hw[4] (depth 32..63 units); the formula page = $48 + 2n would give $50
 HW4_HI = $fd00         ; (the sin table), so n = 4 has its own pages in the free RAM at $fc00
 V_HLP = $80             ; 2 bytes, pointer to the low-byte page of hw[n] (low byte 0)
@@ -269,6 +279,9 @@ RING_PZ = $4100
 ; the heading (tb_ptr) and recomputes the survivors (bv_terms); every pass computes the
 ; player term (bv_player) and walks the survivors (bv_pass).
 build_view:
+    lda turbo_on            ; M2.7: radius 4 (1 MHz) or 7 (turbo); turbo_on is only written by irq_hud
+    cmp bv_lturbo           ; (speed_apply), read once here
+    bne bv_radj
     lda PX_L
     cmp bv_lpxl
     bne bv_go
@@ -296,6 +309,8 @@ build_view:
     lda #0
     sta bv_ran
     rts
+bv_radj:
+    jmp bv_rad              ; (out of branch range from the top)
 bv_go:
     lda #1
     sta bv_ran
@@ -397,6 +412,31 @@ bv_loop:
 bv_done:
     rts
 
+; M2.7: the speed changed (or the first pass): set the view radius from turbo_on (A, already read) and
+; scan the whole window again (bv_cx far from PX_H: bv_scan takes the full-scan path, then bv_tv = 0 makes
+; the next pass rebuild the survivors; the draw list stays as it is until that pass). Runs in the main loop
+; only, between two passes: no IRQ code reads view_r / view_n / win_off.
+bv_rad:
+    sta bv_lturbo
+    tax                     ; (sets the flags: the cmp in build_view left Z = 0)
+    bne bvr_t
+    lda #VIEW_RADIUS
+    ldx #2*VIEW_RADIUS+1
+    ldy #0                  ; row tables rw_*[0..8]
+    jmp bvr_set
+bvr_t:
+    lda #VIEW_RADIUS_T
+    ldx #2*VIEW_RADIUS_T+1
+    ldy #9                  ; row tables rw_*[9..23]
+bvr_set:
+    sta view_r
+    stx view_n
+    sty win_off
+    lda PX_H
+    eor #$80
+    sta bv_cx
+    jmp bv_go
+
 ; Cell crossing: scan the cells that entered the window into the ring, then
 ; rebuild the pillar list (scan order: z rows, x inside, as before M2.4).
 bv_scan:
@@ -427,19 +467,19 @@ bv_scan:
     bmi bs_cneg
     lda PX_H
     clc
-    adc #VIEW_RADIUS
+    adc view_r
     jmp bs_cgo
 bs_cneg:
     lda PX_H
     sec
-    sbc #VIEW_RADIUS
+    sbc view_r
 bs_cgo:
-    sta PA_CX               ; the new column
+    sta PA_CX               ; the new column (the whole column of the square: the circle moves too)
     lda PZ_H
     sec
-    sbc #VIEW_RADIUS
+    sbc view_r
     sta PA_CZ
-    lda #2*VIEW_RADIUS+1
+    lda view_n
     sta S_N
 bs_col:
     jsr bs_cell
@@ -452,12 +492,12 @@ bs_nocol:
     bmi bs_rneg
     lda PZ_H
     clc
-    adc #VIEW_RADIUS
+    adc view_r
     jmp bs_rgo
 bs_rneg:
     lda PZ_H
     sec
-    sbc #VIEW_RADIUS
+    sbc view_r
 bs_rgo:
     sta S_CZ                ; the new row
     jsr bs_row
@@ -465,9 +505,9 @@ bs_rgo:
 bs_full:
     lda PZ_H
     sec
-    sbc #VIEW_RADIUS
+    sbc view_r
     sta S_CZ
-    lda #2*VIEW_RADIUS+1
+    lda view_n
     sta S_M
 bs_fl:
     jsr bs_row
@@ -479,11 +519,15 @@ bs_rebuild:
     sta pl_count
     lda PZ_H
     sec
-    sbc #VIEW_RADIUS
+    sbc view_r
     sta S_CZ
-    lda #0
+    lda #7
+    sec
+    sbc view_r              ; RZ of the first row = 7 - radius (RX, RZ = cell offset + 7)
     sta V_RZ
-    lda #2*VIEW_RADIUS+1
+    lda win_off
+    sta V_K
+    lda view_n
     sta V_ROWS
     lda #>RING_PX
     sta S_PXP+1
@@ -497,28 +541,26 @@ br_row:
     asl
     sta S_PXP
     sta S_PZP
-    lda V_RZ                ; S_RB = 9 * RZ, the row part of the cell index
-    asl
-    asl
-    asl
-    clc
-    adc V_RZ
+    ldx V_K                 ; row table index (win_off + row number): w = rw_w[x]
+    lda rw_rb,x             ; S_RB = 15 * RZ, the row part of the cell index
     sta S_RB
-    lda PX_H                ; only cells with cx + cz even can hold a pillar:
-    clc                     ; start at rx = p, 5 - p cells, step 2
-    adc S_CZ
+    lda PX_H                ; only cells with cx + cz even can hold a pillar: S_T = parity of the
+    eor S_CZ                ; first cell (PX_H - w + cz) = parity of PX_H + w + cz; start at offset
+    eor rw_w,x              ; -w + S_T, w + 1 - S_T cells, step 2
     and #1
     sta S_T
     lda PX_H
     sec
-    sbc #VIEW_RADIUS
+    sbc rw_w,x
     clc
     adc S_T
     and #15
     tay
-    lda S_T
+    lda rw_rx0,x            ; V_RX = 7 - w + S_T
+    clc
+    adc S_T
     sta V_RX
-    lda #VIEW_RADIUS+1
+    lda rw_w1,x             ; V_COLS = w + 1 - S_T
     sec
     sbc S_T
     sta V_COLS
@@ -551,7 +593,7 @@ br_cell:
     sta PL_RX,x
     clc
     adc S_RB
-    sta PL_CI,x             ; cell index (RZ * 9 + RX) for the arc table
+    sta PL_CI,x             ; cell index (RZ * 15 + RX) for the arc table
     lda V_RZ
     sta PL_RZ,x
     inc pl_count
@@ -569,6 +611,7 @@ br_next:
 br_rowend:
     inc S_CZ
     inc V_RZ
+    inc V_K
     dec V_ROWS
     beq br_end
     jmp br_row
@@ -581,9 +624,9 @@ bs_row:
     sta PA_CZ
     lda PX_H
     sec
-    sbc #VIEW_RADIUS
+    sbc view_r
     sta PA_CX
-    lda #2*VIEW_RADIUS+1
+    lda view_n
     sta S_N
 bsr_l:
     jsr bs_cell
@@ -731,6 +774,12 @@ ri_q6:
     sta HW_BASE+$600,y  ; n = -1
     lda V_QH
     sta HW_BASE+$700,y
+    lsr V_QH
+    ror V_QL
+    lda V_QL
+    sta HW_BASE+$400,y  ; n = -2 (M2.7: a depth near 2048 units pushed over 16384 by the turn)
+    lda V_QH
+    sta HW_BASE+$500,y
     lda V_DL
     clc
     adc #32
@@ -864,11 +913,11 @@ ti_sh:
     rol V_TKX
     dex
     bne ti_sh
-    lda #0                  ; start value -4 * 32 q
+    lda #0                  ; start value -7 * 32 q (M2.7: 15 entries, cell offset -7..7; was -4 * 32 q, 9)
     sta V_ACCL
     sta V_ACCH
     sta V_ACCT
-    ldx #4
+    ldx #7
 ti_r0:
     lda V_ACCL
     sec
@@ -899,7 +948,7 @@ ti_r:
     adc V_TKX
     sta V_ACCT
     iny
-    cpy #9
+    cpy #15
     bne ti_r
     inc V_J
     beq ti_end
@@ -1737,5 +1786,27 @@ bv_tv:
     .byte 0
 pl_count:
     .byte 0
+; M2.7 view radius state (build_view / bv_rad): the speed (turbo_on) the window was built for ($ff = none
+; yet, so the first pass sets it), the radius, the number of rows 2 * radius + 1, and the offset of this
+; radius in the row tables (0 for radius 4, 9 for radius 7). Row tables, index win_off + k for the k-th
+; row of the window (radius 4: 9 rows at RZ = 3..11, radius 7: 15 rows at RZ = 0..14): rw_w = the largest
+; |a| of the window in that row (radius 4 the full square, radius 7 the circle a*a + b*b < 64,
+; tools/view_ref.py WIN_W), rw_rx0 = 7 - w, rw_w1 = w + 1, rw_rb = 15 * RZ.
+bv_lturbo:
+    .byte $ff
+view_r:
+    .byte VIEW_RADIUS
+view_n:
+    .byte 2*VIEW_RADIUS+1
+win_off:
+    .byte 0
+rw_w:
+    .byte 4, 4, 4, 4, 4, 4, 4, 4, 4, 3, 5, 6, 6, 7, 7, 7, 7, 7, 7, 7, 6, 6, 5, 3
+rw_rx0:
+    .byte 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 4
+rw_w1:
+    .byte 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 6, 7, 7, 8, 8, 8, 8, 8, 8, 8, 7, 7, 6, 4
+rw_rb:
+    .byte 45, 60, 75, 90, 105, 120, 135, 150, 165, 0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210
 
     .include "src/cullarc.inc"

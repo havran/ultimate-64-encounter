@@ -90,12 +90,13 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
   (`127.0.0.1:8091`) to use Run on C64U against it, and the `ue2-mcp.exe` MCP server from this
   project.
 
-## Memory map (M2.5; full list in `docs/MEMORY.md` and the comment at the top of `main.asm`)
+## Memory map (M2.7; full list in `docs/MEMORY.md` and the comment at the top of `main.asm`)
 - `$01 = $35` (BASIC and KERNAL out), own vectors at `$fffa-$ffff`. **VIC bank 3**
   (`$dd00` bits = `%00`): all VIC data is in `$c000-$ffff`.
-- `$0801` BASIC stub and code; code may grow up to `$3fff`. A data tail (sin, hash, collision
+- `$0801` BASIC stub and code; code must stay below `$3e00`
+  (`$3e00-$3fff` reciprocal table). A data tail (sin, hash, collision
   tables) loads behind it and is copied to `$5000` at start. `$0400-$07ff` is free.
-- `$4000-$431f` cell ring, saved draw lists, mirror lists; `$4400-$4fff` reciprocal and half-width
+- `$4000-$431f` cell ring, saved draw lists, mirror lists; `$4400-$4fff` half-width
   tables; `$5000-$535f` copied data tables; `$5400-$b3ff` per-heading product tables (24 KB,
   built at start); `$b400-$becf` multiply tables, self-test output, draw list (`$ba10`),
   frame-meter histogram, pillar list, survivors, combined-character cache; `$bf00-$bfff` `OA`
@@ -106,10 +107,12 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
   `$fc00-$fdff` near half-width table, `$fe00-$fff9` free. Nothing the main loop writes lives under I/O (`$d000-$dfff`). Colour RAM written once at start.
 - Zero page: `$02-$27` view, `$28-$46` collision, `$47-$b6` draw, scan, projection,
   combining, `$e0-$ef` player and `pillar_at`, `$f0-$f4` multiply, `$f7-$fe` text/screen
-  pointers; also used: `$b7`, `$b8`, `$bb`, `$bc`, `$be`, `$c0-$c3`, `$d0`, `$d8`, `$d9`. The
+  pointers; also used: `$b7`, `$b8`, `$ba`, `$bb`, `$bc`, `$be`, `$c0-$c3`, `$d0`, `$d8`, `$d9`. The
   rest of `$b7-$df` is free.
 - Frame rate (`src/pace.asm`): a stock C64 shows a new picture every 2 frames (25 / 30 fps), with
-  turbo (6 MHz, found by measuring the CPU speed) every frame. F1 toggles the pace, F3 1 / 6 MHz.
+  turbo (6 MHz, found by measuring the CPU speed) every frame. F1 toggles the pace, F3 steps
+  through the speeds measured at start (1, 6, 12, 24, 48, 64 MHz; X64 IDE delivers only 1 and 6).
+  View radius: 4 cells at 1 MHz, 7 with turbo (`view_r`, set in `build_view`).
   The joystick is sampled in `irq_hud`, one sample per logic tick. The project machine is C64
   Ultimate with turbo optional; to test the stock path in X64 IDE set turbo to "Not used" there.
 - Symbols are case-insensitive in the assembler: a constant may not share a name with a label.
