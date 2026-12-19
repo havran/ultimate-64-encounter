@@ -41,8 +41,9 @@ midd    = $db           ; 2: from the player to the middle of the cell, 1/16 uni
 midl    = $dd           ; 2
 sgn     = $df
 
-RADIUS  = 9             ; cells to look at: enough for FAR at the sides of the screen too
-FAR     = 112           ; depth / 16 units: 7 cells
+RADIUS  = 11            ; cells to look at: enough for FAR at the sides of the screen too
+FAR     = 144           ; depth / 16 units: 9 cells
+RISE    = 16            ; in the last one a pillar rises out of the mist: its height * (FAR - depth) / RISE
 CELLS   = 2 * RADIUS + 1
 SL      = $c600         ; cell * 256 units * sine, 1/16 unit, 24 bit
 SM      = $c620
@@ -60,7 +61,7 @@ FL      = $c900         ; the pillars found: left, right pixel on the screen
 FR      = FL + MAXF
 FH      = FR + MAXF     ; lines above the horizon at the sides
 FE      = FH + MAXF     ; ... and how many more in the middle
-FB      = FE + MAXF     ; colour number of the darkest shade
+FB      = FE + MAXF     ; step of the fog, * 8
 FS      = FB + MAXF     ; shades a pixel, 1/256
 FUL     = FS + MAXF     ; left pixel, also outside the screen
 FUH     = FUL + MAXF
@@ -388,7 +389,7 @@ fi_next lda fx
         jmp fi_row
 +       rts
 
-winw    .byte 4, 5, 7, 7, 8, 9, 9, 9, 9, 9, 9, 9, 9, 9, 8, 7, 7, 5, 4       ; a circle of 10 cells
+winw    .byte 4, 6, 7, 8, 9, 10, 10, 11, 11, 11, 11, 11, 11, 11, 11, 11, 10, 10, 9, 8, 7, 6, 4       ; a circle of 12 cells
         .cerror * - winw != CELLS, "another radius"
 
 ; products of kk: cell r (-RADIUS..RADIUS): r * 32 kk for the table SL + X, 16 units: 2 kk, units: kk / 8 for TL + Y
@@ -893,6 +894,24 @@ pi_rig  sec
 pi_fog  ldy fd
         lda FOGT,y
         sta FB,x
+        cpy #FAR - RISE
+        bcc pi_high
+        lda #FAR
+        sbc fd
+        sta MUL_A
+        lda FH,x
+        sta MUL_B
+        jsr mul_u8              ; at most 16 * 15
+        lda MUL_LO
+        clc
+        adc #RISE - 1
+        lsr
+        lsr
+        lsr
+        lsr
+        ldx found
+        sta FH,x
+pi_high
         ldy wid                 ; shades a pixel
         lda wid + 1
         beq +

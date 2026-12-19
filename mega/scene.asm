@@ -35,7 +35,6 @@ src     = $6e           ; 2
 dst     = $70           ; 2
 acc     = $73           ; 2: shade position, 8.8
 step    = $75
-base    = $76
 tmp     = $78
 ntsc    = $7a           ; 0 PAL, 1 NTSC
 frames  = $7b           ; 2: pictures shown
@@ -75,6 +74,8 @@ segs    = $09           ; ... and of the piece to draw
 sege    = $0a
 ulft    = $0b           ; 2: its left pixel, also outside the screen
 narrow  = $0d           ; pixels missing at each side
+shades  = $10           ; 5: colour numbers of its shades at this distance
+haspal  = $69           ; not 0: the moods have palettes of their own
 uu      = $0e           ; the player's place within 16 units, 1/16 unit
 vv      = $0f
 joy     = $a6           ; the joystick for the game's code, 0 = pressed
@@ -91,7 +92,7 @@ MOODS   = 4
 MATS    = 25            ; pillar materials
 HILL    = 4 * (1 + MATS) ; colour numbers behind those: hills lit, dark, clouds, sun, stars
 STARS   = 2 * MATS + 5  ; places in the record of a mood (pairs, shares, hills .. sun, then these)
-SKY     = 2 * MATS + 6  ; sky, ground, mist, haze
+SKY     = 2 * MATS + 6  ; sky, ground, mist, haze, low sky, mist in it, middle of the sky
 KEYLEN  = 64
 HILLS   = 12            ; lines with hills
 MIST    = 6             ; lines of mist between them and the horizon
@@ -198,6 +199,16 @@ start   sei
         .next
 +
         jsr lead                ; a text screen until the Ultimate runs at 64 MHz
+        inc haspal
+        jsr setpal              ; palettes of our own?
+        bcc +
+        dec haspal               ; no: the moods for the normal colours
+        ldx #0
+-       lda oldmoods,x
+        sta DAY,x
+        inx
+        bne -
++
         jsr mul_init
         jsr world_init
         ldx #159
@@ -368,7 +379,10 @@ drifting lda stopped
 dr_x    rts
 
 ; ------------------------------------------------------------ the line tables of a mood
-newmood lda mood
+newmood lda haspal
+        beq +
+        jsr setpal
++       lda mood
         lsr
         ror
         ror                     ; * 64, carry clear
@@ -440,7 +454,11 @@ same4   .for b = 0, b < 4, b += 1
         .next
         rts
 
-kinds   .fill HALF - MIST, SKY          ; what is behind everything: sky, mist, haze, ground
+kinds                           ; what is behind everything: sky, mist, haze, ground
+        .for c in "TTTTTTTTTTTTTTTTTTSTTSTSTSSSSSSSSSSSSSLSSLSLSLLSLLLLLLLLLLLVLLVLVV" ; (SKYWARD in gen_scene.py)
+        .byte SKY + (c == "T" ? 0 : c == "S" ? 6 : c == "L" ? 4 : 5)
+        .next
+        .cerror * - kinds != HALF - MIST, "another number of lines"
         .fill MIST, SKY + 2
         .for c in "MMMMHMHHHHGHHGGH"    ; (THIN in gen_scene.py)
         .byte SKY + (c == "M" ? 2 : c == "H" ? 3 : 1)
@@ -569,8 +587,11 @@ draw    lda FRANK,x
         sta rank
         lda FS,x
         sta step
-        lda FB,x
-        sta base
+        ldy FB,x
+        .for s = 0, s < 5, s += 1
+        lda MATT + s,y
+        sta shades + s
+        .next
         lda FUL,x
         sta ulft
         lda FUH,x
@@ -720,9 +741,8 @@ pc_px   lda OWN,y
         cmp #4
         bcc +
         lda #4
-+       asl
-        asl
-        adc base                ; (carry is clear)
++       tax
+        lda shades,x
         ora (npp),y
         sta (dst),y
 pc_next lda acc
@@ -1003,7 +1023,11 @@ line_x  .cerror (>line_x) != (>*), "branch"
         .cerror * > TABLES, "the code overlaps the tables"
         * = TABLES              ; used once, before the tables are made
         .include "lead.asm"
+oldmoods .binary "scene_old.bin"
         .cerror * > SKYP, "the first screen is too long"
+        * = SKYP + 256 * ROWS
+        .include "palette.asm"
+        .cerror * > DAY, "no room for the palettes"
         * = DAY
         .binary "scene_day.bin"
         .cerror (<DAY) != 0, "the moods must begin a page"

@@ -1,6 +1,7 @@
 """Load the scene into a ue2emu that is already running (REST 8091, control 6411) and check it.
 
-Usage: python -I mega/emu.py load [PRG]          turbo registers on, send the program, start it
+Usage: python -I mega/emu.py load [old] [PRG]    turbo registers and command interface on (old: off, so the normal
+                                                 palette), send the program, start it
        python -I mega/emu.py shot OUT.png        screenshot and the program's counters
        python -I mega/emu.py check OUT.png       stop the clouds, compare every pixel with gen_scene.py
        python -I mega/emu.py lists COUNT         put the player at random places, compare the draw lists
@@ -68,7 +69,7 @@ def counters():
 
     def word(name):
         return z[at[name]] + 256 * z[at[name] + 1]
-    return dict(state=tuple(z[i] for i in (0xe2, 0xe1, 0xe0, 0xe5, 0xe4, 0xe3, at["heading"], 0xe6)), mood=z[at["mood"]],
+    return dict(state=tuple(z[i] for i in (0xe2, 0xe1, 0xe0, 0xe5, 0xe4, 0xe3, at["heading"], 0xe6)), mood=z[at["mood"]], own=z[at["haspal"]],
                 ntsc=z[at["ntsc"]], frames=word("frames"), ready=(z[at["work"] + 1], z[at["work"]]), late=z[at["late"]],
                 stopped=z[at["stopped"]], drift=word("drift"), pillars=z[at["found"]], patterns=z[at["page"]] + 1)
 
@@ -140,22 +141,23 @@ def unpng(path):
     return rows
 
 
-def nearest(rgb, cache={}):
-    if rgb not in cache:
-        cache[rgb] = min(range(16), key=lambda c: sum((a - b) ** 2 for a, b in zip(g.RGB[c], rgb)))
-    return cache[rgb]
+def nearest(rgb, palette, cache={}):
+    if (rgb, palette) not in cache:
+        cache[rgb, palette] = min(palette, key=lambda c: sum((a - b) ** 2 for a, b in zip(c, rgb)))
+    return cache[rgb, palette]
 
 
-def compare(path, state, mood, ntsc=0, drift=0):
+def compare(path, state, mood, own, ntsc=0, drift=0):
     """Sample the middle of every pixel (the emulator scales the picture: 10/3 x 3.6, NTSC x 4) and count the
     wrong ones. The place is searched a few screen dots around the expected one."""
     shot = unpng(path)
-    want = g.picture(state, g.table(mood), drift)
+    palette = tuple(g.rgb_of((g.OWN if own else g.MOODS)[mood]))
+    want = [[palette[c] for c in r] for r in g.picture(state, g.table(mood, own), drift)]
     sx, sy, top = 20 / 3, (4 if ntsc else 3.6), (188 if ntsc else 238)
 
     def wrong(ox, oy, step):
         return [(x, y) for y in range(0, g.LINES, step) for x in range(0, g.WIDTH, step)
-                if nearest(shot[int(oy + (y + .5) * sy)][int(ox + (x + .5) * sx)]) != want[y][x]]
+                if nearest(shot[int(oy + (y + .5) * sy)][int(ox + (x + .5) * sx)], palette) != want[y][x]]
     place = min(((len(wrong(ox, oy, 5)), ox, oy) for ox in range(94, 115) for oy in range(top - 4, top + 5)))
     bad = wrong(place[1], place[2], 1)
     print("picture at", place[1:], "wrong pixels", len(bad), "of", g.WIDTH * g.LINES, bad[:6])
@@ -163,8 +165,10 @@ def compare(path, state, mood, ntsc=0, drift=0):
 
 def main(argv):
     if argv[0] == "load":
-        for item, value in (("Turbo Control", "U64 Turbo Registers"),):
-            rest("PUT", "/v1/configs/%s/%s?value=%s" % tuple(map(urllib.parse.quote, ("U64 Specific Settings", item, value))))
+        for item in (("U64 Specific Settings", "Turbo Control", "U64 Turbo Registers"),
+                     ("C64 and Cartridge Settings", "Command Interface", "Disabled" if "old" in argv else "Enabled")):
+            rest("PUT", "/v1/configs/%s/%s?value=%s" % tuple(map(urllib.parse.quote, item)))
+        argv = [a for a in argv if a != "old"]
         prg = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(HERE), "build", "scene.prg")
         rest("POST", "/v1/runners:run_prg", open(prg, "rb").read())
         for k in range(60):                 # the start screen: SPACE, once the turbo is on
@@ -181,7 +185,7 @@ def main(argv):
         control("wait 200", "png " + os.path.abspath(argv[1]).replace("\\", "/"))
         c = counters()
         print(c)
-        compare(argv[1], c["state"], c["mood"], c["ntsc"], c["drift"])
+        compare(argv[1], c["state"], c["mood"], c["own"], c["ntsc"], c["drift"])
     elif argv[0] == "lists":
         lists(int(argv[1]))
 
