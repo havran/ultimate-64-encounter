@@ -7,7 +7,7 @@ clouds, sun, moon and stars, round shaded pillars. Only for the C64 Ultimate / U
 ## How it works
 - **Start screen** (`mega/lead.asm`): the Ultimate turns the turbo on only 2-4 seconds after a program starts (seen
   by the user), and the picture is garbage until then. So there is ordinary text first, with the measured speed.
-  64 MHz must be there 25 times in a row; then fire or SPACE starts, or it starts by itself 2.5 seconds later.
+  64 MHz must be there 25 times in a row; then it waits for fire or SPACE (the user's choice).
   Without 64 MHz it says after some 8 seconds what to set, and goes on when it is set.
 - The CPU writes the border colour (`$d020`) for every pixel in step with the raster beam; the VIC's
   own display is off, no sprites. The lock to the raster and the rule "8 hires pixels are 63 cycles"
@@ -74,6 +74,8 @@ Real Ultimate 64-II (PAL, first version: 3 fixed colour sets, 2 x 4 dither): see
 flicker or shaking, smooth turning, fog good, dots a little rough. Counters: 50 pictures a second, none late.
 Second version (time of day, 4 x 4 dots): "looks good". Plain colours, solid pillars, hills, clouds, stars,
 with transitions: "day and night are perfect, also sunset and sunrise". Fixed moods and walking: "it is ok".
+Start screen, mist, round pillars, twice the speed: "looks good". Counters of one walk (PAL): the next picture ready 51
+lines after the end at the latest (the same walk in ue2emu: 51), none late.
 
 ue2emu 0.8.0, firmware 3.15a:
 - First version: 0 wrong pixels of 23 040 in 5 PAL and 3 NTSC screenshots against `mega/gen_scene.py`.
@@ -103,8 +105,8 @@ ue2emu 0.8.0, firmware 3.15a:
   (NTSC) after the picture ends at the latest, of 168 / 119, also at the 4 most crowded places found.
 - Twice the speed: 645 units a second forwards, 397 backwards, the same on PAL and NTSC; turning 36 of 256 a
   second while walking; never closer than 92 units to a pillar's middle in 8 runs among them (80 = touching).
-- Start screen: PAL with the turbo off (1 MHz shown, then the help), switched on meanwhile (64 MHz, starts); start by
-  itself and by fire on PAL and NTSC. The slow first picture is gone (it was ready 89 lines after the end once,
+- Start screen: PAL with the turbo off (1 MHz shown, then the help), switched on meanwhile (64 MHz, starts). It
+  waits (9 s tried) and starts by fire and by SPACE, on PAL and NTSC. The slow first picture is gone (it was ready 89 lines after the end once,
   in the emulator; 146 on the real Ultimate).
 - Not checked: 48 MHz (c64hover could not keep up there).
 
@@ -115,7 +117,7 @@ python -I mega/gen_scene.py [--preview DIR]
 64tass -a -q mega/scene.asm -o build/scene.prg -l build/scene.lbl
 python -I mega/emu.py load | shot OUT.png | check OUT.png     (own ue2emu, see CLAUDE.md)
 ```
-Without fire it walks by itself until the joystick in port 2 is used: up / down walk, left / right turn, fire = next mood.
+Joystick in port 2: up / down walk, left / right turn, fire = next mood.
 SPACE stops the clouds or lets them drift. `emu.py lists COUNT` compares the draw lists at random places.
 
 ## Open

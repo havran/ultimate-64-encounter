@@ -1,4 +1,5 @@
-; The screen before the game: ordinary text, so it is steady at any speed, until 64 MHz is really there.
+; The screen before the game: ordinary text, so it is steady at any speed, until 64 MHz is really there
+; and fire (port 2) or SPACE is pressed.
 ; The Ultimate turns the turbo on only some seconds after a program starts; the picture of scene.asm
 ; would be garbage until then. The loop that is timed with a CIA comes from our own c64hover
 ; (mega/start.asm, MIT).
@@ -7,7 +8,6 @@
 ; only uses src and dst.
 
 STEADY  = 25            ; measurements in a row that must be right: half a second
-STARTS  = 150           ; ... and it starts by itself
 PATIENT = 130           ; ... wrong ones before it says what to set (at 1 MHz about 8 s)
 TSCREEN = $0400
 
@@ -89,13 +89,12 @@ ld_loop jsr ld_line             ; below the text: no bad lines while measuring
         lda ld_t + 1
         sbc #>800
         bcs ld_slow
-        inc ld_good
         lda ld_good
-        cmp #STARTS
-        bcs ld_done
         cmp #STEADY
-        bcc ld_loop
-        bne +
+        bcs +
+        inc ld_good
+        cmp #STEADY - 1
+        bne ld_loop
         .for t in ld_on, ld_none1, ld_none2
         ldx #t - ld_texts
         jsr ld_print
@@ -231,7 +230,7 @@ ld_title #ldtext 11, 9, 1, "ultimate 64 encounter"
 ld_kind #ldtext 12, 11, 12, "megacolour 64 mhz"
 ld_cpu  #ldtext LD_CPUROW, 11, 15, "processor    mhz"
 ld_wait #ldtext 17, 3, 7, "    waiting for the turbo ...     "
-ld_on   #ldtext 17, 3, 13, "   the turbo is on. fire starts   "
+ld_on   #ldtext 17, 3, 13, "   press fire or space to start   "
 ld_no   #ldtext 17, 3, 10, "no 64 mhz yet. ultimate's menu:   "
 ld_set1 #ldtext 18, 3, 15, "u64 specific settings,"
 ld_set2 #ldtext 19, 3, 15, "turbo control: u64 turbo registers"

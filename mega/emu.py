@@ -1,6 +1,6 @@
 """Load the scene into a ue2emu that is already running (REST 8091, control 6411) and check it.
 
-Usage: python -I mega/emu.py load [PRG]          turbo registers on, send the program
+Usage: python -I mega/emu.py load [PRG]          turbo registers on, send the program, start it
        python -I mega/emu.py shot OUT.png        screenshot and the program's counters
        python -I mega/emu.py check OUT.png       stop the clouds, compare every pixel with gen_scene.py
        python -I mega/emu.py lists COUNT         put the player at random places, compare the draw lists
@@ -13,6 +13,7 @@ import re
 import socket
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
@@ -27,8 +28,13 @@ REST, CONTROL = "http://127.0.0.1:8091", ("127.0.0.1", 6411)
 def rest(method, path, data=None):
     q = urllib.request.Request(REST + path, data=data, method=method,
                                headers={"Content-Type": "application/octet-stream"})
-    with urllib.request.urlopen(q, timeout=30) as r:
-        return r.read()
+    for again in range(4):                  # (ue2emu sometimes leaves a read without an answer)
+        try:
+            with urllib.request.urlopen(q, timeout=30 if method != "GET" else 4) as r:
+                return r.read()
+        except (socket.timeout, urllib.error.URLError):
+            if method != "GET" or again == 3:
+                raise
 
 
 def control(*cmds):
@@ -161,7 +167,11 @@ def main(argv):
             rest("PUT", "/v1/configs/%s/%s?value=%s" % tuple(map(urllib.parse.quote, ("U64 Specific Settings", item, value))))
         prg = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(HERE), "build", "scene.prg")
         rest("POST", "/v1/runners:run_prg", open(prg, "rb").read())
-        print("sent", os.path.basename(prg))
+        for k in range(60):                 # the start screen: SPACE, once the turbo is on
+            control("wait 200", "key space 60")
+            if 0 < counters()["frames"] < 1000:  # (more: BASIC's own bytes there)
+                break
+        print("started" if k < 59 else "did not start", os.path.basename(prg))
     elif argv[0] == "shot":
         control("png " + os.path.abspath(argv[1]).replace("\\", "/"))
         print(counters())

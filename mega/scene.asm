@@ -11,9 +11,8 @@
 ;
 ; There are four moods, meant for different kinds of levels: day, sunset, night, dawn.
 ;
-; It walks by itself; a joystick in port 2 takes over: up / down walk, left / right turn (the game's own
-; movement and collisions, src/world.asm and src/collide.asm), fire = the next mood. SPACE: stop the
-; clouds, or let them drift.
+; Joystick in port 2: up / down walk, left / right turn (the game's own movement and collisions,
+; src/world.asm and src/collide.asm), fire = the next mood. SPACE: stop the clouds, or let them drift.
 ;
 ; Build:  python -I mega/gen_scene.py
 ;         64tass -a -q mega/scene.asm -o build/scene.prg -l build/scene.lbl
@@ -31,7 +30,6 @@ mood    = $63           ; 0..3
 phase   = $65           ; 0..15: the picture that many cycles earlier
 vec     = $66           ; 2
 heading = $68           ; 0..255, the fraction is in HEAD_F
-manual  = $69           ; not 0: the joystick has been used
 oldjoy  = $6a
 src     = $6e           ; 2
 dst     = $70           ; 2
@@ -298,7 +296,7 @@ sh_x    jmp frame
 
 rtionly rti
 
-; ------------------------------------------------------------ joystick, or turn by itself
+; ------------------------------------------------------------ keyboard and joystick
 control lda #$7f                ; SPACE
         sta $dc00
         ldx #40                 ; (time for the keyboard's lines)
@@ -317,7 +315,6 @@ control lda #$7f                ; SPACE
         cmp #0
         bne +
         lda #1                  ; stop the clouds, or let them drift
-        sta manual
         eor stopped
         sta stopped
         lda #0                  ; the counters start again
@@ -327,9 +324,6 @@ control lda #$7f                ; SPACE
 +       lda $dc00
         ora #$e0
         sta joy
-        cmp #$ff
-        beq idle
-        sta manual
         and #16                 ; fire, if it was not pressed the last time: the next mood
         bne ct_step
         lda oldjoy
@@ -342,21 +336,9 @@ control lda #$7f                ; SPACE
         ldx #0
 +       stx mood
         jsr newmood
-        jmp ct_step
-idle    lda manual
-        bne ct_step
-        lda frames              ; by itself: straight on, then a bend, and so on
-        ldx #$fe
-        and #$c0
-        bne +
-        ldx #$f6
-+       stx joy
-        ldx #$ff
-        stx oldjoy
-        bne ct_tick
 ct_step lda joy
         sta oldjoy
-ct_tick lda ntsc                ; 50 steps a second: five in six frames on NTSC
+        lda ntsc                ; 50 steps a second: five in six frames on NTSC
         beq +
         dec ticks
         bpl +
