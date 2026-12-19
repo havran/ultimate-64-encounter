@@ -1,7 +1,7 @@
 # Megacolour: the 64 MHz picture (branch `megacolour`, experiment)
 
-A separate test program, not part of the game yet: `mega/scene.asm`. It shows the pillar field from
-one spot and turns, 160 x 144 pixels, every pixel in any of the 16 colours: plain sky and ground, hills,
+A separate test program, not part of the game yet: `mega/scene.asm`. You walk through the
+pillar field, 160 x 144 pixels, every pixel in any of the 16 colours: plain sky and ground, hills,
 clouds, sun, moon and stars, round shaded pillars. Only for the C64 Ultimate / Ultimate 64 Elite-II at 64 MHz.
 
 ## How it works
@@ -30,19 +30,24 @@ clouds, sun, moon and stars, round shaded pillars. Only for the C64 Ultimate / U
 - One pixel: `ldy pattern+x` (4), `lda (tab),y` (5), `sta $d020` (4) and 2-3 cycles of padding. The
   page of the 160 `ldy` is patched between the lines.
 - The next picture is built after the last line of the one shown, in a single buffer.
-- The draw lists of the 256 headings come from Python (`tools/view_ref.py`, the reference of the normal
-  game). The 6502 makes the patterns from them; it does not do the projection yet.
+- **Walking** uses the game's own files unchanged (`src/world.asm`, `src/collide.asm`, `src/math.asm` and the
+  tables), 50 steps a second on PAL and NTSC (there five in six frames). The projection (`mega/field.asm`) is new:
+  the same numbers as `tools/view_ref.py` with radius 7, but plain code, no caches and no 24 KB of tables.
+- The patterns are made from the nearest pillar to the farthest: each is a copy of the one before with one more
+  pillar behind it, so many near pillars cost little.
 
 ## Memory
 | Range | What |
 |---|---|
 | `$0801-$1a3a` | code (the line alone 1560 bytes, its patching 480) |
 | `$2000-$67ff` | line tables (18 KB, made at every cut) |
-| `$6800-$9b88` | draw lists (only for this test) |
-| `$9c00-$9cff` | four moods |
-| `$9d00-$a5e5` | hills, clouds, sun, stars |
-| `$b000-$c5ff` | patterns of the 22 lines with clouds, sun, stars |
-| `$cd00-$cfff` | work tables |
+| `$6800-$7dff` | patterns of the 22 lines with clouds, sun, stars |
+| `$8000-$80ff` | four moods |
+| `$8100-$89e5` | hills, clouds, sun, stars |
+| `$89e6-$a1a0` | tables of the projection, `field.asm`, the game's walking and world |
+| `$b400-$b7ff` | multiplication tables (made at start) |
+| `$c600-$c93f` | products of the heading, pillars found |
+| `$cd00-$cfff` | draw list, work tables |
 | `$e000-$fcff` | patterns of the pillars, of the 12 lines with hills |
 
 ## Measured
@@ -51,7 +56,7 @@ The entries up to the last one are about earlier versions with gradients.
 Real Ultimate 64-II (PAL, first version: 3 fixed colour sets, 2 x 4 dither): seen by the user: steady, no
 flicker or shaking, smooth turning, fog good, dots a little rough. Counters: 50 pictures a second, none late.
 Second version (time of day, 4 x 4 dots): "looks good". Plain colours, solid pillars, hills, clouds, stars,
-with transitions: "day and night are perfect, also sunset and sunrise". Without transitions: not run there yet.
+with transitions: "day and night are perfect, also sunset and sunrise". Fixed moods and walking: "it is ok".
 
 ue2emu 0.8.0, firmware 3.15a:
 - First version: 0 wrong pixels of 23 040 in 5 PAL and 3 NTSC screenshots against `mega/gen_scene.py`.
@@ -68,7 +73,11 @@ ue2emu 0.8.0, firmware 3.15a:
   about 77 lines after the picture ends at the latest, of 168 (PAL) / 119 (NTSC).
 - Four fixed moods with cuts: 0 wrong in 4 PAL and 4 NTSC screenshots (every mood on both). A full turn: no late
   picture, the next one is ready about 57 lines after the picture ends at the latest, of 168 / 119.
-- Not checked: 48 MHz (c64hover could not keep up there), a pillar filling the screen.
+- Walking: the draw lists of 51 random places (20 PAL, 31 NTSC) equal Python's; 0 wrong pixels in 4 PAL and 2 NTSC
+  screenshots, one with 15 pillars, the nearest over the full height and 85 pixels wide. No late picture;
+  the next one is ready at most 75 lines after the picture ends (of 168 / 119), also at the 3 most crowded of
+  6000 free places (15 pillars). Walking speed: 329 units a second on PAL, 322 on NTSC (one step is 6.5).
+- Not checked: 48 MHz (c64hover could not keep up there).
 
 ## Commands
 64tass is the one of c64hover (`../c64hover/tools/64tass/64tass.exe`).
@@ -77,12 +86,12 @@ python -I mega/gen_scene.py [--preview DIR]
 64tass -a -q mega/scene.asm -o build/scene.prg -l build/scene.lbl
 python -I mega/emu.py load | shot OUT.png | check OUT.png     (own ue2emu, see CLAUDE.md)
 ```
-It turns by itself. Joystick port 2 takes over: left / right turn, fire = next mood, down = stop the clouds,
-up = let them drift.
+It walks by itself until the joystick in port 2 is used: up / down walk, left / right turn, fire = next mood.
+SPACE stops the clouds or lets them drift. `emu.py lists COUNT` compares the draw lists at random places.
 
 ## Open
 - Enemies, shots and radar: hardware sprites stop the CPU, so objects would be drawn into patterns
   (their lines need patterns of their own) or the sprites' timing has to be measured.
-- Projection on the 6502 and movement, taken from the game.
+- A pillar's dark side is black by day, like the border around the picture: very near ones look cut out there.
 - 320 pixels: no time for a table per pixel; would need stored lines in final colours.
 - The whole screen at the sides and above (more lines) and the HUD as text (c64hover does this).

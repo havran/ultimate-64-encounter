@@ -2,9 +2,9 @@
 
 Usage: python -I mega/gen_scene.py [--preview DIR]
 
-Writes scene_day.bin (the colours of the moods, one for each kind of level), scene_sky.bin (hills, clouds, sun, stars) and
-scene_list.bin (the draw lists of 256 headings at one spot, made with tools/view_ref.py, the reference of
-the normal game) beside this file.
+Writes scene_day.bin (the colours of the moods, one for each kind of level), scene_sky.bin (hills, clouds,
+sun, stars) and scene_math.bin (tables of the projection in mega/field.asm) beside this file. The pillars
+come from tools/view_ref.py, the reference of the normal game.
 
 The display shows 160 x 144 pixels, every one in any of the 16 colours. A picture is not stored:
   * a "pattern" is one line of 160 colour numbers (0..127); all plain lines between two pillar tops are the
@@ -33,7 +33,7 @@ import view_ref as v  # noqa: E402
 
 LINES, HALF, WIDTH = 144, 72, 160
 FOGS, SHADES = 5, 5
-POS = (0xf7, 0xec, 0x89, 0x94)            # the spot: X high, X low, Z high, Z low
+START = (0x80, 0x80, 0, 0x80, 0x80, 0, 0, 0)     # X high, low, fraction, Z the same, heading, its fraction
 FOG_FROM, FOG_TO = 18.0, 125.0            # depth (16 units) of the first and the full fog
 MAXN = 16
 TURN, RING = 4, 1024                      # the pillars move 3.5 (middle) to 4.2 pixels a heading
@@ -188,9 +188,13 @@ def table(k):
     return bytes(t)
 
 
-def draw_list(heading):
+def fog_of(d):
+    return min(FOGS - 1, max(0, int((d - FOG_FROM) / (FOG_TO - FOG_FROM) * FOGS)))
+
+
+def draw_list(state):
     """[(left, right, half, colour number of the darkest shade + first dot class, step, start)], far to near."""
-    pxh, pxl, pzh, pzl = POS
+    pxh, pxl, pxf, pzh, pzl, pzf, heading, hf = state
     R, res = 7, []
     for rz in range(2 * R + 1):
         w = v.WIN_W[R][abs(rz - R)]
@@ -198,16 +202,18 @@ def draw_list(heading):
             p = v.pillar_at((pxh - R + rx) & 255, (pzh - R + rz) & 255)
             if p is None:
                 continue
-            q = v.project(rx - R, rz - R, p[0], p[1], pxl, 0, pzl, 0, heading, 0)
+            q = v.project(rx - R, rz - R, p[0], p[1], pxl, pxf, pzl, pzf, heading, hf)
             if q is None or q[1] < 0 or q[0] > WIDTH - 1:
                 continue
-            left, right, half, d = q[:4]
-            fog = min(FOGS - 1, max(0, int((d - FOG_FROM) / (FOG_TO - FOG_FROM) * FOGS)))
-            step = min(255, SHADES * 256 // (right - left + 1))
-            start = max(0, -left) * step
-            res.append((d, max(left, 0), min(right, WIDTH - 1), half, 4 * (1 + fog * SHADES) + (max(0, -left) & 3), step, start))
-    res.sort(key=lambda e: -e[0])
+            left, right, half, d, _, width8 = q[:6]
+            off, step = max(0, -left), step_of(right - left + 1)
+            res.append((width8, max(left, 0), min(right, WIDTH - 1), half, 4 * (1 + fog_of(d) * SHADES) + (off & 3), step, off * step))
+    res.sort(key=lambda e: e[0])
     return [e[1:] for e in res[-MAXN:]]
+
+
+def step_of(width):
+    return min(255, SHADES * 256 // max(1, width))
 
 
 def patterns(dl):
@@ -232,11 +238,11 @@ def patterns(dl):
     return pats, number
 
 
-def picture(dl, tab, heading=0, drift=0):
+def picture(state, tab, drift=0):
     """The colour of every pixel; tab = table(mood)."""
-    pats, number = patterns(dl)
+    pats, number = patterns(draw_list(state))
     lines = [pats[n] for n in number]
-    view = TURN * heading
+    view = TURN * state[6] + state[7] * TURN // 256
     for h in range(1, HILLS + 1):
         row = lines[HALF - h][:]
         for x in range(WIDTH):
@@ -276,14 +282,6 @@ def main(argv):
             used = {pair & 15} | ({pair >> 4} if share else set())
             assert not used & behind(m), m["name"] + ": a pillar has a colour of what is behind it"
             assert distance(pair & 15, pair >> 4) < CLOSE
-    lists = [draw_list(h) for h in range(256)]
-    blob, ptr = bytearray(), []
-    for dl in lists:                       # count, then 7 bytes a pillar
-        ptr.append(512 + len(blob))
-        blob.append(len(dl))
-        for left, right, half, base, step, start in dl:
-            blob += bytes((left, right, half, base, step, start & 255, start >> 8))
-    head = bytes(p & 255 for p in ptr) + bytes(p >> 8 for p in ptr)
     day = b"".join(map(record, MOODS))
     things, at = bytearray(), []           # per line: count, then x (2), width, colour number, drifts
     for row in SKY[1]:
@@ -296,15 +294,16 @@ def main(argv):
         f.write(hills + bytes(96) + bytes(a & 255 for a in at) + bytes(a >> 8 for a in at) + bytes(SKYLINES) + things)
     with open(os.path.join(HERE, "scene_day.bin"), "wb") as f:
         f.write(day)
-    with open(os.path.join(HERE, "scene_list.bin"), "wb") as f:
-        f.write(head + blob)
-    inside = [e[1] - e[0] + 1 for dl in lists for e in dl if e[0] > 0 and e[1] < WIDTH - 1]
-    print("day", len(day), "sky things", 3 * len(SKYLINES) + len(things), "widest", max(t[1] for r in SKY[1] for t in r), "lists", len(head) + len(blob), "most pillars", max(map(len, lists)),
-          "narrowest", min(inside))
+    words = [v.RCP, [v.rq(i) for i in range(256)], [v.rd(v.s8(i)) for i in range(256)]]
+    maths = b"".join(bytes(w & 255 for w in t) + bytes(w >> 8 for w in t) for t in words)
+    maths += bytes(map(step_of, range(512))) + bytes(4 * (1 + fog_of(d) * SHADES) for d in range(128))
+    with open(os.path.join(HERE, "scene_math.bin"), "wb") as f:
+        f.write(maths)
+    print("sky things", 3 * len(SKYLINES) + len(things), "widest", max(t[1] for r in SKY[1] for t in r), "maths", len(maths))
     if argv[:1] == ["--preview"]:
         for k, m in enumerate(MOODS):
             png(os.path.join(argv[1], "scene_%s.png" % m["name"]),
-                picture(lists[0x65], table(k), 0x65) + [[0] * WIDTH] * 4 + picture(lists[0xe8], table(k), 0xe8))
+                picture(START, table(k)) + [[0] * WIDTH] * 4 + picture(START[:6] + (64, 0), table(k)))
 
 
 if __name__ == "__main__":

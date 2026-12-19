@@ -2,11 +2,13 @@
 
 Usage: python -I mega/emu.py load [PRG]          turbo registers on, send the program
        python -I mega/emu.py shot OUT.png        screenshot and the program's counters
-       python -I mega/emu.py check OUT.png       stop turning and the clouds, compare every pixel with gen_scene.py
+       python -I mega/emu.py check OUT.png       stop the clouds, compare every pixel with gen_scene.py
+       python -I mega/emu.py lists COUNT         put the player at random places, compare the draw lists
 
 Only for the emulator on this PC: the addresses are fixed to 127.0.0.1.
 """
 import os
+import random
 import re
 import socket
 import sys
@@ -56,9 +58,41 @@ def labels():
 
 
 def counters():
-    z = mem(0x10, 0x40)
-    return dict(head=z[8], mood=z[3], phase=z[5], ntsc=z[0x1a], frames=z[0x1b] + 256 * z[0x1c],
-                ready=(z[0x1e], z[0x1d]), late=z[0x1f], drift=z[0x33] + 256 * z[0x34])
+    z, at = mem(0, 256), labels()
+
+    def word(name):
+        return z[at[name]] + 256 * z[at[name] + 1]
+    return dict(state=tuple(z[i] for i in (0xe2, 0xe1, 0xe0, 0xe5, 0xe4, 0xe3, at["heading"], 0xe6)), mood=z[at["mood"]],
+                ntsc=z[at["ntsc"]], frames=word("frames"), ready=(z[at["work"] + 1], z[at["work"]]), late=z[at["late"]],
+                stopped=z[at["stopped"]], drift=word("drift"), pillars=z[at["n"]])
+
+
+def lists(count):
+    """The player at random places: the draw list of the C64 against the one of gen_scene.py."""
+    rnd, bad, most, at = random.Random(count), 0, 0, labels()
+    for i in range(count):
+        st = tuple(rnd.randrange(256) for _ in range(8))
+        if i % 3 == 0:                      # beside a pillar, where it is wide
+            while True:
+                p = g.v.pillar_at(st[0], st[3])
+                if p:
+                    break
+                st = (rnd.randrange(256), st[1], st[2], rnd.randrange(256)) + st[4:]
+            x, z = (256 * st[0] + p[0] + rnd.choice((-90, -60, 60, 90))) & 65535, (256 * st[3] + p[1] + rnd.randint(-90, 90)) & 65535
+            st = (x >> 8, x & 255, st[2], z >> 8, z & 255, st[5], st[6], st[7])
+        rest("POST", "/v1/machine:writemem?address=00E0", bytes((st[2], st[1], st[0], st[5], st[4], st[3], st[7])))
+        rest("POST", "/v1/machine:writemem?address=%04X" % at["heading"], bytes(st[6:7]))
+        control("wait 60")
+        got, m = mem(0xcd00, 112), counters()
+        have = [tuple(got[16 * f + j] for f in range(5)) + (got[80 + j] + 256 * got[96 + j],) for j in range(m["pillars"])]
+        want = g.draw_list(st)
+        most = max(most, len(want))
+        if have != want or m["state"] != st:
+            bad += 1
+            print("at", st, m["state"], "C64", have, "Python", want)
+            if bad > 2:
+                break
+    print("draw lists", i + 1, "wrong", bad, "most pillars", most, counters())
 
 
 def unpng(path):
@@ -99,11 +133,11 @@ def nearest(rgb, cache={}):
     return cache[rgb]
 
 
-def compare(path, head, mood, ntsc=0, drift=0):
+def compare(path, state, mood, ntsc=0, drift=0):
     """Sample the middle of every pixel (the emulator scales the picture: 10/3 x 3.6, NTSC x 4) and count the
     wrong ones. The place is searched a few screen dots around the expected one."""
     shot = unpng(path)
-    want = g.picture(g.draw_list(head), g.table(mood), head, drift)
+    want = g.picture(state, g.table(mood), drift)
     sx, sy, top = 20 / 3, (4 if ntsc else 3.6), (188 if ntsc else 238)
 
     def wrong(ox, oy, step):
@@ -125,10 +159,14 @@ def main(argv):
         control("png " + os.path.abspath(argv[1]).replace("\\", "/"))
         print(counters())
     elif argv[0] == "check":
-        control("joy 2 down 100", "wait 400", "png " + os.path.abspath(argv[1]).replace("\\", "/"))
+        if not counters()["stopped"]:
+            control("key space 80")
+        control("wait 200", "png " + os.path.abspath(argv[1]).replace("\\", "/"))
         c = counters()
         print(c)
-        compare(argv[1], c["head"], c["mood"], c["ntsc"], c["drift"])
+        compare(argv[1], c["state"], c["mood"], c["ntsc"], c["drift"])
+    elif argv[0] == "lists":
+        lists(int(argv[1]))
 
 
 if __name__ == "__main__":

@@ -10,8 +10,9 @@
 ;
 ; There are four moods, meant for different kinds of levels: day, sunset, night, dawn.
 ;
-; It turns by itself; a joystick in port 2 takes over: left / right turn, fire = the next mood,
-; down = stop the clouds, up = let them drift.
+; It walks by itself; a joystick in port 2 takes over: up / down walk, left / right turn (the game's own
+; movement and collisions, src/world.asm and src/collide.asm), fire = the next mood. SPACE: stop the
+; clouds, or let them drift.
 ;
 ; Build:  python -I mega/gen_scene.py
 ;         64tass -a -q mega/scene.asm -o build/scene.prg -l build/scene.lbl
@@ -23,53 +24,54 @@
         .byte 0
 +       .word 0
 
-tab     = $10           ; 2: colour table of the line
-lcnt    = $12           ; line of the picture
-mood    = $13           ; 0..3
-phase   = $15           ; 0..15: the picture that many cycles earlier
-vec     = $16           ; 2
-head    = $18           ; heading 0..255
-manual  = $19           ; not 0: the joystick has been used
-oldjoy  = $1a
-n       = $1b           ; pillars in the list
-j       = $1c           ; pattern being built
-i       = $1d           ; pillar being drawn
-src     = $1e           ; 2
-dst     = $20           ; 2
-lev     = $22
-acc     = $23           ; 2: shade position, 8.8
-step    = $25
-base    = $26
-right   = $27
-tmp     = $28
-cur     = $29
-ntsc    = $2a           ; 0 PAL, 1 NTSC
-frames  = $2b           ; 2: pictures shown
-work    = $2d           ; 2: raster line at which the next picture was ready (largest since up / down was pressed)
-late    = $2f           ; pictures that were not ready in time
-stopped = $30           ; not 0: the clouds stand
-cutting = $31           ; not 0: the mood has changed, this picture may be late
-gl      = $32           ; the line being made
-kp      = $33           ; 2: the colours of this mood: pairs of the pillars
-ks      = $35           ; 2: ... and the shares
-thr     = $3a           ; 4: the dither thresholds of the line
-pa      = $3e           ; first colour (low nibble)
-pb      = $3f           ; second colour
-share   = $40
-dofs    = $41           ; place in the line's table
-msrc    = $42           ; material
-drift   = $43           ; 2: pixels the clouds have moved, 0..1023
-dwait   = $45           ; frames until they move again
-back    = $47           ; its sky or ground
-view    = $48           ; 2: ring pixel at the left edge, 4 * heading
-hp      = $4a           ; 2: hills from there on
-row     = $4c
-tlist   = $4d           ; 2: list of the things in a line
-cnt     = $4f
-place   = $50           ; 2: where one starts on the screen
-stop    = $52           ; ... and the first pixel behind it
-colour  = $53
-npp     = $54           ; 2: dot classes, so that Y = x gives the pillar's own place
+tab     = $60           ; 2: colour table of the line
+lcnt    = $62           ; line of the picture
+mood    = $63           ; 0..3
+phase   = $65           ; 0..15: the picture that many cycles earlier
+vec     = $66           ; 2
+heading = $68           ; 0..255, the fraction is in HEAD_F
+manual  = $69           ; not 0: the joystick has been used
+oldjoy  = $6a
+n       = $6b           ; pillars in the list
+j       = $6c           ; pattern being built
+src     = $6e           ; 2
+dst     = $70           ; 2
+acc     = $73           ; 2: shade position, 8.8
+step    = $75
+base    = $76
+right   = $77
+tmp     = $78
+cur     = $79
+ntsc    = $7a           ; 0 PAL, 1 NTSC
+frames  = $7b           ; 2: pictures shown
+work    = $7d           ; 2: raster line at which the next picture was ready (largest since up / down was pressed)
+late    = $7f           ; pictures that were not ready in time
+stopped = $80           ; not 0: the clouds stand
+cutting = $81           ; not 0: the mood has changed, this picture may be late
+gl      = $82           ; the line being made
+kp      = $83           ; 2: the colours of this mood: pairs of the pillars
+ks      = $85           ; 2: ... and the shares
+thr     = $8a           ; 4: the dither thresholds of the line
+pa      = $8e           ; first colour (low nibble)
+pb      = $8f           ; second colour
+share   = $90
+dofs    = $91           ; place in the line's table
+msrc    = $92           ; material
+drift   = $93           ; 2: pixels the clouds have moved, 0..1023
+dwait   = $95           ; frames until they move again
+back    = $97           ; its sky or ground
+view    = $98           ; 2: ring pixel at the left edge, 4 * heading with its fraction
+hp      = $9a           ; 2: hills from there on
+row     = $9c
+tlist   = $9d           ; 2: list of the things in a line
+cnt     = $9f
+place   = $a0           ; 2: where one starts on the screen
+stop    = $a2           ; ... and the first pixel behind it
+colour  = $a3
+npp     = $a4           ; 2: dot classes, so that Y = x gives the pillar's own place
+joy     = $a6           ; the joystick for the game's code, 0 = pressed
+ticks   = $a7           ; frames to the one without a step (NTSC)
+oldkey  = $d6           ; SPACE the last time: 0 pressed
 
 LINES   = 144
 HALF    = 72
@@ -87,11 +89,10 @@ HILLS   = 12            ; lines with hills
 ROWS    = 22            ; lines with clouds, sun, stars
 
 TABLES  = $2000         ; the colours of every line, 128 bytes each
-LISTS   = $6800
-DAY     = $9c00
+SKYP    = $6800         ; the patterns of lines with clouds, sun, stars, a page each
+DAY     = $8000
 SKYDATA = DAY + MOODS * KEYLEN   ; a page boundary: hills, ring of 1024 + 160
 THINGS  = SKYDATA + $500 ; low, high bytes of the lists (from here), the lines, the lists
-SKYP    = $b000         ; the patterns of those lines, a page each
 EL      = $cd00         ; the list of the picture being built, 16 bytes a field
 ER      = $cd10
 EH      = $cd20
@@ -153,10 +154,9 @@ start   sei
         lda #0
         sta $d01a
         sta $d015
-        ldx #lcnt
+        ldx #2
 -       sta 0,x
         inx
-        cpx #$58
         bne -
         lda #$e0                ; joystick lines in
         sta $dc02
@@ -198,7 +198,10 @@ start   sei
         sta $d031
         lda #1
         sta $d030
+        jsr mul_init
+        jsr world_init
         jsr newmood
+        jsr field
         jsr build
         jmp frame
 
@@ -254,6 +257,7 @@ shown   inc frames
         inc frames + 1
 +       jsr control
         jsr drifting
+        jsr field
         jsr build
         lda cutting
         bne sh_cut
@@ -286,53 +290,71 @@ sh_x    jmp frame
 rtionly rti
 
 ; ------------------------------------------------------------ joystick, or turn by itself
-control lda $dc00
-        eor #$1f
-        and #$1f
-        tax
-        beq idle
-        ldy #1
-        sty manual
-        and #4
+control lda #$7f                ; SPACE
+        sta $dc00
+        ldx #40                 ; (time for the keyboard's lines)
+-       dex
+        bne -
+        lda $dc01
+        and #$10
+        ldx #$ff
+        stx $dc00
+        ldx #40
+-       dex
+        bne -
+        cmp oldkey
+        sta oldkey
         beq +
-        dec head
-+       txa
-        and #8
-        beq +
-        inc head
-+       lda oldjoy              ; what was not pressed the last time
-        eor #$1f
-        stx oldjoy
-        and oldjoy
-        tax
-        and #16
-        beq +
-        txa                     ; fire: the next mood
-        pha
-        ldx mood
-        inx
-        cpx #MOODS
-        bcc ct_mood
-        ldx #0
-ct_mood stx mood
-        jsr newmood
-        pla
-        tax
-+       txa
-        and #3
-        beq +
-        and #2                  ; down: stop the clouds, up: go on
+        cmp #0
+        bne +
+        lda #1                  ; stop the clouds, or let them drift
+        sta manual
+        eor stopped
         sta stopped
         lda #0                  ; the counters start again
         sta work
         sta work + 1
         sta late
-+       rts
-idle    sta oldjoy
-        lda manual
++       lda $dc00
+        ora #$e0
+        sta joy
+        cmp #$ff
+        beq idle
+        sta manual
+        and #16                 ; fire, if it was not pressed the last time: the next mood
+        bne ct_step
+        lda oldjoy
+        and #16
+        beq ct_step
+        ldx mood
+        inx
+        cpx #MOODS
+        bcc +
+        ldx #0
++       stx mood
+        jsr newmood
+        jmp ct_step
+idle    lda manual
+        bne ct_step
+        lda frames              ; by itself: straight on, then a bend, and so on
+        ldx #$fe
+        and #$c0
         bne +
-        inc head
-+       rts
+        ldx #$f6
++       stx joy
+        ldx #$ff
+        stx oldjoy
+        bne ct_tick
+ct_step lda joy
+        sta oldjoy
+ct_tick lda ntsc                ; 50 steps a second: five in six frames on NTSC
+        beq +
+        dec ticks
+        bpl +
+        lda #5
+        sta ticks
+        rts
++       jmp update_player
 
 ; ------------------------------------------------------------ the clouds
 drifting lda stopped
@@ -452,50 +474,36 @@ put4    lda (kp),y
         rts
 
 ; ------------------------------------------------------------ patterns of the next picture
-build   ldx head
-        lda LISTS,x
-        sta src
-        lda LISTS + 256,x
-        clc
-        adc #>LISTS
-        sta src + 1
-        ldy #0
-        lda (src),y
-        sta n
-        ldx #0
-        cpx n
-        beq bd_none
--       .for f in EL, ER, EH, EB, ES, EA0, EA1
-        iny
-        lda (src),y
-        sta f,x
-        .next
-        inx
-        cpx n
-        bne -
-bd_none lda #0
+build
+        lda #0
         sta dst
+        sta src
+; a pattern is the one of the next nearer pillar with this pillar behind it, so begin with the empty one
+        lda n
         sta j
-bd_pat  lda j
         clc
         adc #>PATS
         sta dst + 1
-        ldy #0                  ; sky / ground
+        ldy #0
 -       tya
         and #3
         sta (dst),y
         iny
         cpy #160
         bne -
-        ldx j
-        cpx n
-        beq bd_lines            ; the last one stays empty
-        lda EH,x
-        sta lev
-        ldx #0                  ; every pillar at least as high as this one, far to near
-bd_pil  lda EH,x
-        cmp lev
-        bcc bd_next
+bd_pat  ldx j
+        beq bd_lines
+        lda dst + 1
+        sta src + 1
+        dec dst + 1
+        dex
+        stx j
+        ldy #159
+-       lda (src),y
+        sta (dst),y
+        dey
+        cpy #$ff
+        bne -
         lda EA0,x
         sta acc
         lda EA1,x
@@ -515,30 +523,28 @@ bd_pil  lda EH,x
         lda ER,x
         sta right
         ldy EL,x
-bd_px   lda acc + 1
+bd_px   lda (dst),y
         cmp #4
-        bcc +
+        bcs +                   ; a nearer one is here
+        lda acc + 1
+        cmp #4
+        bcc bd_sh
         lda #4
-+       asl
+bd_sh   asl
         asl
         adc base                ; (carry is clear)
         ora (npp),y
         sta (dst),y
-        lda acc
++       lda acc
         clc
         adc step
         sta acc
         bcc +
         inc acc + 1
 +       cpy right
-        beq bd_next
+        beq bd_pat
         iny
         bne bd_px
-bd_next inx
-        cpx n
-        bne bd_pil
-        inc j
-        jmp bd_pat
 
 bd_lines                        ; which pattern every line shows
         lda #$ff
@@ -546,14 +552,12 @@ bd_lines                        ; which pattern every line shows
 -       sta LEVEL,x
         dex
         bne -
-        ldx #0
-        cpx n
+        ldx n
         beq +
--       ldy EH,x
+-       dex                     ; (of equally high ones the farthest counts: it has the others in it)
+        ldy EH,x
         txa
         sta LEVEL,y
-        inx
-        cpx n
         bne -
 +       lda n
         sta cur
@@ -574,16 +578,19 @@ bd_ln   lda LEVEL,x
         bne bd_ln
 
 ; ------------------------------------------------------------ copies with hills, clouds, sun, stars
-        lda head
-        asl
-        asl
+        lda HEAD_F              ; heading * 4 + fraction / 64
         sta view
-        sta hp
+        lda heading
+        sta view + 1
         lda #0
-        sta src
-        sta dst
-        lda head
-        .fill 6, $4a            ; lsr: / 64
+        .for b = 0, b < 2, b += 1
+        asl view
+        rol view + 1
+        rol
+        .next
+        ldx view + 1            ; now in A, view + 1
+        stx view
+        stx hp
         sta view + 1
         clc
         adc #>SKYDATA
@@ -779,12 +786,24 @@ line_x  .cerror (>line_x) != (>*), "branch"
         jmp shown
 
         .cerror * > TABLES, "the code overlaps the tables"
-        * = LISTS
-        .binary "scene_list.bin"
-        .cerror * > DAY, "the lists overlap the day"
         * = DAY
         .binary "scene_day.bin"
         .cerror (<DAY) != 0, "the moods must begin a page"
         .cerror * != SKYDATA || (<SKYDATA) != 0, "the sky is not where it should be"
         .binary "scene_sky.bin"
-        .cerror * > SKYP, "the sky overlaps its patterns"
+
+        ; tables of the projection, see gen_scene.py
+RCPL    .binary "scene_math.bin"
+RCPH    = RCPL + 256
+RQL     = RCPL + 512
+RQH     = RCPL + 768
+RDL     = RCPL + 1024
+RDH     = RCPL + 1280
+STEPT   = RCPL + 1536           ; 512 widths
+FOGT    = RCPL + 2048           ; 128 distances
+        .cerror * != RCPL + 2176, "scene_math.bin has another size"
+        .include "field.asm"
+sin_table = sin_src
+hash_table = hash_src
+coll_recip = coll_src
+        .cerror * > SQ_LO, "the field overlaps the multiplication tables"
