@@ -1,7 +1,7 @@
-; 64 MHz test scene: 160 x 144 pixels, every one in any of the 16 colours, 50 / 60 pictures a second.
+; The 64 MHz game: 160 x 122 pixels, every one in any of the 16 colours, 50 / 60 pictures a second.
 ; Only for the C64 Ultimate / Ultimate 64 Elite-II at 64 MHz; 64tass source (not X64 IDE).
 ;
-; The CPU writes the border colour in step with the raster beam. The lock to the raster, the delay
+; The CPU writes the background colour in step with the raster beam; the text below is the VIC's own. The lock to the raster, the delay
 ; macros and the 63 cycles for 8 hires pixels come from our own c64hover (mega/hires.asm, MIT).
 ; New here: no picture is stored. A line is one of some 60 patterns of 160 colour numbers, and
 ; has one of 28 tables of 128 colours (see gen_scene.py). The patterns of the next picture
@@ -11,8 +11,8 @@
 ;
 ; There are four moods, meant for different kinds of levels: day, sunset, night, dawn.
 ;
-; Joystick in port 2: up / down walk, left / right turn (the game's own movement and collisions,
-; src/world.asm and src/collide.asm), fire = the next mood. SPACE: stop the clouds, or let them drift.
+; Joystick in port 2: up / down walk, left / right turn (the normal game's own movement and collisions,
+; src/world.asm and src/collide.asm), fire shoots. SPACE: pause. F1: another landscape. The game is in play.asm.
 ;
 ; Build:  python -I mega/gen_scene.py
 ;         64tass -a -q mega/scene.asm -o build/scene.prg -l build/scene.lbl
@@ -30,7 +30,7 @@ mood    = $63           ; 0..3
 phase   = $65           ; 0..15: the picture that many cycles earlier
 vec     = $66           ; 2
 heading = $68           ; 0..255, the fraction is in HEAD_F
-oldjoy  = $6a
+oldf1   = $6a           ; F1 the last time: 0 pressed
 src     = $6e           ; 2
 dst     = $70           ; 2
 acc     = $73           ; 2: shade position, 8.8
@@ -40,7 +40,7 @@ ntsc    = $7a           ; 0 PAL, 1 NTSC
 frames  = $7b           ; 2: pictures shown
 work    = $7d           ; 2: raster line at which the next picture was ready (largest since up / down was pressed)
 late    = $7f           ; pictures that were not ready in time
-stopped = $80           ; not 0: the clouds stand
+stopped = $80           ; not 0: pause
 cutting = $81           ; not 0: the mood has changed, this picture may be late
 gl      = $82           ; the line being made
 kp      = $83           ; 2: the colours of this mood: pairs of the pillars
@@ -82,12 +82,13 @@ joy     = $a6           ; the joystick for the game's code, 0 = pressed
 ticks   = $a7           ; frames to the one without a step (NTSC)
 oldkey  = $d6           ; SPACE the last time: 0 pressed
 
-LINES   = 144
+LINES   = 122           ; of the view
 HALF    = 72
 TOPLINE = 78            ; raster line of the first picture line
 LINECYC = 3969          ; CPU cycles of a PAL line: 63 * 63 (NTSC 65 * 63: 126 = 18 delay rounds more)
 X0WAIT  = 1030          ; from the start of line TOPLINE (about) to the slide
-LINEWAIT = LINECYC - 2520 - 704
+LINEWAIT = LINECYC - 2520 - 704 - 10
+HUDTOP  = 203           ; first raster line of the text under it (it ends in 3 mod 8)
 MOODS   = 4
 MATS    = 25            ; pillar materials
 HILL    = 4 * (1 + MATS) ; colour numbers behind those: hills lit, dark, clouds, sun, stars, one each; the last 16: palette
@@ -100,8 +101,10 @@ ROWS    = 22            ; lines with clouds, sun, stars
 
 TABLES  = $2000         ; the colours of the lines, 128 bytes each: 7 kinds of background * 4 rows of the dots
 KINDS   = 7
-PANEL   = $4000         ; the lines of the panel below the view, a page each
-SPAREP  = $5600         ; 18 more pages for patterns; before that the images come from here
+SCREEN  = $4400         ; the text below the view: 3 of its rows are seen (VIC bank 1)
+BLIPS   = SCREEN + $180 ; sprites: points on the radar
+CHARSET = $4800
+SPAREP  = $5000         ; 24 more pages for patterns; before that the images come from here
 IMG     = $d000         ; the images of the objects (RAM under the I/O area)
 COLS    = 31            ; their empty column
 SKYP    = $6800         ; the patterns of lines with clouds, sun, stars, a page each
@@ -228,8 +231,9 @@ im_to   sta IMG,x
         bne -
         lda #$35
         sta $01
+        jsr hud_init
         jsr mul_init
-        jsr world_init
+        jsr quiet
         ldx #159
 -       txa
         and #3
@@ -237,7 +241,7 @@ im_to   sta IMG,x
         dex
         cpx #$ff
         bne -
-        jsr newmood
+        jsr newgame
         jsr field
         jsr build
         jsr objects
@@ -245,7 +249,25 @@ im_to   sta IMG,x
 
 ; ------------------------------------------------------------ one picture
         .align 256              ; the delay loops may not cross a page
-frame   lda #>slide
+frame   ldx #15                 ; the points on the radar move now, when nobody sees them
+-       lda spx,x
+        sta $d000,x
+        dex
+        bpl -
+        lda spon
+        sta $d015
+        ; The text rows go on until the picture: three empty ones. Then bad lines, which stop the CPU for a moment,
+        ; are kept away: the vertical scroll never matches the line (from c64hover, mega/engine.asm)
+-       lda $d011
+        bmi -
+        lda $d012
+        cmp #TOPLINE - 7
+        bne -
+        lda #$18 | (TOPLINE & 7)
+        sta $d011
+        .cerror (TOPLINE & 7) == 4 || (TOPLINE & 7) == 5, "the scroll values do not fit"
+        .cerror ((TOPLINE + LINES - 1) & 7) == 3 || ((TOPLINE + LINES) & 7) == 4, "the scroll values do not fit"
+        lda #>slide
         sta vec + 1
         lda phase
         and #15
@@ -286,11 +308,15 @@ lk3     #longdelay LINECYC - 10
         beq +
         nop
 +
-lk4     #longdelay LINECYC + X0WAIT
+        lda #$1c
+        sta $d011
+lk4     #longdelay LINECYC + X0WAIT - 6
         jmp (vec)
 
 ; after the last line
-shown   inc frames
+shown   lda #$1b                ; the text goes on: at HUDTOP, where it stopped
+        sta $d011
+        inc frames
         bne +
         inc frames + 1
 +       jsr control
@@ -307,7 +333,7 @@ shown   inc frames
         bcs late1               ; line 256 and on
         cmp #TOPLINE + LINES
         bcs early               ; still under the picture, above line 256
-        cmp #TOPLINE - 6        ; the top of the next frame
+        cmp #TOPLINE - 7        ; the top of the next frame
         bcc late2
         inc late
 late2   ldx #2
@@ -329,8 +355,50 @@ sh_x    jmp frame
 rtionly rti
 
 ; ------------------------------------------------------------ keyboard and joystick
-control lda #$7f                ; SPACE
-        sta $dc00
+control lda #$7f                ; SPACE: pause, or go on
+        jsr key
+        cmp oldkey
+        sta oldkey
+        beq +
+        cmp #0
+        bne +
+        lda #1
+        eor stopped
+        sta stopped
+        lda #0                  ; the counters start again
+        sta work
+        sta work + 1
+        sta late
+        jsr say
++       lda #$fe                ; F1: another landscape
+        jsr key
+        cmp oldf1
+        sta oldf1
+        beq +
+        cmp #0
+        bne +
+        ldx mood
+        inx
+        txa
+        and #MOODS - 1
+        sta mood
+        jsr newmood
++       lda stopped
+        bne ct_x
+        lda $dc00
+        ora #$e0
+        sta joy
+        lda ntsc                ; 50 ticks a second: five in six frames on NTSC
+        beq +
+        dec ticks
+        bpl +
+        lda #5
+        sta ticks
+ct_x    rts
++       jmp play
+
+; A = 0: the key of column 4 in row A (bits) of the keyboard is pressed
+key     sta $dc00
         ldx #40                 ; (time for the keyboard's lines)
 -       dex
         bne -
@@ -341,47 +409,7 @@ control lda #$7f                ; SPACE
         ldx #40
 -       dex
         bne -
-        cmp oldkey
-        sta oldkey
-        beq +
-        cmp #0
-        bne +
-        lda #1                  ; stop the clouds, or let them drift
-        eor stopped
-        sta stopped
-        lda #0                  ; the counters start again
-        sta work
-        sta work + 1
-        sta late
-+       lda $dc00
-        ora #$e0
-        sta joy
-        and #16                 ; fire, if it was not pressed the last time: the next mood
-        bne ct_step
-        lda oldjoy
-        and #16
-        beq ct_step
-        ldx mood
-        inx
-        cpx #MOODS
-        bcc +
-        ldx #0
-+       stx mood
-        jsr newmood
-ct_step lda joy
-        sta oldjoy
-        lda ntsc                ; 50 steps a second: five in six frames on NTSC
-        beq +
-        dec ticks
-        bpl +
-        lda #5
-        sta ticks
         rts
-+       jsr update_player       ; twice the normal game's speed: two steps, each with its collisions,
-        lda joy                 ; but the turn only once
-        ora #$0c
-        sta joy
-        jmp update_player
 
 ; ------------------------------------------------------------ the clouds
 drifting lda stopped
@@ -400,7 +428,9 @@ drifting lda stopped
 dr_x    rts
 
 ; ------------------------------------------------------------ the line tables of a mood
-newmood lda haspal
+newmood lda #$0b                ; dark until the next picture begins
+        sta $d011
+        lda haspal
         beq +
         jsr setpal
 +       lda mood
@@ -605,13 +635,6 @@ bd_same lda #HALF
         sta PATNO + HALF - 1,x
         dec level
         bne bd_lev
-        ldx #LINES - VIEWH - 1  ; the panel
--       txa
-        clc
-        adc #>PANEL
-        sta PATNO + VIEWH,x
-        dex
-        bpl -
         jmp skies
 
 pgs     .for b = $e0, b < $100, b += 1
@@ -1045,7 +1068,7 @@ line
         .for b = 0, b < 160, b += 1
         ldy EMPTY + b           ; 4     colour number (the page is patched)
         lda (tab),y             ; 5     the line's colour
-        sta $d020               ; 4
+        sta $d021               ; 4
         .if (b & 3) == 3
         nop                     ; 2
         .else
@@ -1055,9 +1078,13 @@ line
         .cerror * - line != 40 * 39, "the code of a line changed its size"
         .fill 4, $ea            ; 8     the last pixel's width
         lda #0                  ; 2
-        sta $d020               ; 4
+        sta $d021               ; 4
         inc lcnt                ; 5
         ldx lcnt                ; 3
+        txa                     ; 2     the scroll stays away from the lines to come
+        and #7                  ; 2
+        eor #$1c                ; 2
+        sta $d011               ; 4
         cpx #LINES              ; 2
         beq line_x              ; 2
         jsr setrow              ; 6 + 23 + 640 + 6
@@ -1066,6 +1093,7 @@ lk5     #delay LINEWAIT
 line_x  .cerror (>line_x) != (>*), "branch"
         jmp shown
 
+        .include "sound.asm"
         .cerror * > TABLES, "the code overlaps the tables"
         * = TABLES              ; used once, before the tables are made
         .include "lead.asm"
@@ -1073,14 +1101,21 @@ oldmoods .binary "scene_old.bin"
         .cerror * > TABLES + KINDS * 4 * 128, "the first screen is too long"
         * = TABLES + KINDS * 4 * 128
         .include "objects.asm"
-        .cerror * > PANEL, "the game's code is too long"
-        * = PANEL
-        .binary "scene_panel.bin"
-        .cerror * != SPAREP, "the panel has another size"
+        .include "play.asm"
+        .cerror * > SCREEN, "the game's code is too long"
+        * = SCREEN
+        .fill 360, 36
+        * = BLIPS
+        .binary "scene_hud.bin", 69 * 8, 192
+        * = CHARSET
+        .binary "scene_hud.bin", 0, 69 * 8
+        * = SPAREP
         .binary "scene_img.bin", 0, 4096
         * = SKYP + 256 * ROWS
         .include "palette.asm"
-        .cerror * > DAY, "no room for the palettes"
+        .cerror * > DAY - 1, "no room for the palettes"
+        * = DAY - 1
+        .byte 0                 ; the VIC shows this byte while it has no text: nothing
         * = DAY
         .binary "scene_day.bin"
         .cerror (<DAY) != 0, "the moods must begin a page"

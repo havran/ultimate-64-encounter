@@ -11,13 +11,14 @@ K_SAUCER = 3
 K_DRONE = 4
 K_BURST = 5             ; explosions: the first, the later picture
 K_SMOKE = 6
-VIEWH   = 122           ; lines of the view
+VIEWH   = LINES
 TEXTY   = 24            ; first line of a message
-POOL    = MAXP + 22     ; pages: those the pillars leave are for lines with objects
+POOL    = MAXP + 4 + ((SKYP - SPAREP) >> 8)     ; pages: those the pillars leave are for lines with objects
 LASTLINE = 60           ; raster line at which drawing stops, so that the picture is never late
 MAXW    = 63
 MAXH    = 48
 MAXBURST = 38
+C_BLACK = 112
 C_WHITE = 112 + 1       ; the colours that are the same in every mood, as colour numbers
 C_YELLOW = 112 + 3
 C_RED   = 112 + 9
@@ -48,6 +49,10 @@ PHH     = PHL + SLOTS
 PORD    = PHH + SLOTS   ; their order, far to near
 TEXTBUF = PORD + SLOTS  ; the message: characters
         .cerror TEXTBUF + 20 > $ce60, "too many fields"
+COLT    = $0300         ; column of the image for every pixel
+RBP     = $03a0         ; the radar's points: page, pixel, what was there
+RBX     = $03b0
+RBV     = $03c0
 MINE    = $ce60         ; not 0: the line has a pattern of its own
         .cerror MINE + VIEWH > $cf00, "too many lines"
 
@@ -502,7 +507,33 @@ ms_row  lda ob_c
         sta dst + 1
         lda #0
         sta dst
+        lda ob_c                ; its shadow first, two lines lower and a pixel to the right
+        sec
+        sbc #2
+        bcc +
+        tay
+        lda #C_BLACK
+        ldx ob_x
+        inx
+        jsr ms_line
++       ldy ob_c
+        cpy #14
+        bcs ms_next
+        lda textcol
+        ldx ob_x
+        jsr ms_line
+ms_next inc ob_c
         lda ob_c
+        cmp #16
+        bne ms_row
+        lda #0
+        sta src
+        rts
+
+; line Y of the letters from pixel X, colour A
+ms_line sta ob_i
+        stx ob_e
+        tya
         lsr
         tax
         lda fontlo,x
@@ -510,8 +541,6 @@ ms_row  lda ob_c
         lda fonthi,x
         sta src + 1
         ldx #0
-        lda ob_x
-        sta ob_e
 ms_char ldy TEXTBUF,x
         lda (src),y
         ldy ob_e
@@ -519,13 +548,12 @@ ms_char ldy TEXTBUF,x
         asl
         asl
         asl
+        sta ob_h
         .for b = 0, b < 4, b += 1
-        asl
+        asl ob_h
         bcc +
-        pha
-        lda textcol
+        lda ob_i
         sta (dst),y
-        pla
 +       iny
         .next
         iny
@@ -533,12 +561,6 @@ ms_char ldy TEXTBUF,x
         inx
         cpx textlen
         bne ms_char
-ms_next inc ob_c
-        lda ob_c
-        cmp #14
-        bne ms_row
-        lda #0
-        sta src
         rts
 
 textlen .byte 0
@@ -560,4 +582,3 @@ STXL    .binary "scene_obj.bin"         ; steps in the image for a width, a heig
 STXH    = STXL + 64
 STYL    = STXL + 128
 STYH    = STXL + 192
-COLT    .fill 160, 0                    ; column of the image for every pixel

@@ -56,7 +56,13 @@ def control(*cmds):
 
 
 def mem(addr, length):
-    return rest("GET", "/v1/machine:readmem?address=%04X&length=%d" % (addr, length))
+    """RAM through the emulator's monitor: unlike the REST API it does not stop the C64."""
+    data, first = bytearray(), None
+    for line in control("monitor m ram %04x %04x" % (addr, addr + length - 1)):
+        at, row = re.match(r">\w+:(\w+)  ((?:[0-9a-f]{2} )+)", line).groups()
+        first = int(at, 16) if first is None else first
+        data += bytes.fromhex(row)
+    return bytes(data[addr - first:addr - first + length])
 
 
 def labels():
@@ -75,14 +81,13 @@ def counters():
 
 
 def objects():
-    """(objects as place() of gen_scene.py wants them, the message, the panel's lines) from the C64's memory."""
+    """(objects as place() of gen_scene.py wants them, the message) from the C64's memory."""
     at, n = labels(), 9
     o = mem(at["OKIND"], 8 * n)
     things = [(o[i] - 1, o[n + i], o[3 * n + i] + 256 * o[4 * n + i], o[6 * n + i] + 256 * o[7 * n + i]) if o[i] else None for i in range(n)]
     length = mem(at["textlen"], 1)[0]
     text = "".join(g.CHARS[c] for c in mem(at["TEXTBUF"], length)) if length else ""
-    raw = mem(at["PANEL"], 256 * (g.LINES - g.VIEWH))
-    return things, text, [raw[256 * r:256 * r + g.WIDTH] for r in range(g.LINES - g.VIEWH)]
+    return things, text
 
 
 def lists(count):
@@ -158,7 +163,7 @@ def nearest(rgb, palette, cache={}):
     return cache[rgb, palette]
 
 
-def compare(path, state, mood, own, ntsc=0, drift=0, objects=((), "", None)):
+def compare(path, state, mood, own, ntsc=0, drift=0, objects=((), "")):
     """Sample the middle of every pixel (the emulator scales the picture: 10/3 x 3.6, NTSC x 4) and count the
     wrong ones. The place is searched a few screen dots around the expected one."""
     shot = unpng(path)
