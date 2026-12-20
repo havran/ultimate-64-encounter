@@ -3,7 +3,7 @@
 
 SPACE   = 4             ; the mood of that space
 WARPTIME = 12           ; seconds
-WARPEND = 5             ; no new spheres in the last ones
+WARPEND = 4             ; no new spheres in the last ones
 R_GATE  = 80            ; that near the player is in the gate
 R_BALL  = 52            ; a sphere hits the player
 BALLPG  = $04           ; the spheres' image is unpacked to here, 4 pages that are patterns otherwise
@@ -106,16 +106,8 @@ warp    lda gstate
         ora #3
         sta joy
         jsr update_player
-        lda heading             ; 16 units a tick
-        jsr between
-        ldx #0
-        jsr wa_go
-        lda heading
-        clc
-        adc #64
-        jsr between
-        ldx #3
-        jsr wa_go
+        jsr wa_fast             ; 16 units a tick, or several times that
+        jsr wa_move
         dec gtimer
         bne wa_objs
         lda #50

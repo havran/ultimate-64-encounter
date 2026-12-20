@@ -377,6 +377,7 @@ control lda #$7f                ; SPACE: pause, or go on
 ct_stop lda #1
         eor stopped
         sta stopped
+        jsr hush
         lda #0                  ; the counters start again
         sta work
         sta work + 1
@@ -1151,6 +1152,7 @@ MATT    .binary "scene_mat.bin"         ; 8 * step of the fog + shade -> colour 
         .binary "scene_gate.bin"
 BALL    .binary "scene_ball.bin"
         .include "gate2.asm"
+        .include "howl.asm"
 gend2
         .cerror * > SPAREP, "no room for the spheres"
         * = SPAREP

@@ -173,7 +173,7 @@ newwave lda wave                ; a look for each wave
 +       sta foes
         lda #0
         sta spawnt
-        lda #130
+        lda #75
         sta dronet
         lda #1
         sta dirty
@@ -312,8 +312,8 @@ di_play lda foes
         cpy foes
         bcs di_dron
         ldx #6
-        lda wave                ; two at a time from the third wave on
-        cmp #3
+        lda wave                ; two at a time from the second wave on
+        cmp #2
         bcc +
         lda OKIND + 6
         beq di_new
@@ -334,7 +334,7 @@ di_new  lda #K_SAUCER
         lda rnd
         and #1
         sta OMISC,x
-        lda #70
+        lda #45
         sta OTMR,x
         lda #50
         sta spawnt
@@ -355,8 +355,6 @@ di_dron lda wave                ; drones from the second wave on
         sta OTMR,x
         jsr random
         jsr arrive
-        ldy #S_WARN
-        jmp sfx
 di_no   rts
 
 ; object X to a place 2159 units away from the player in direction A; it looks back
@@ -458,17 +456,17 @@ destroy lda #K_BURST
         cpx #8
         beq de_dron
         dec foes
-        lda #50
+        lda #30
         sta spawnt
         inc dirty
 de_bang ldy #S_BANG
         jmp sfx
-de_dron jsr grade               ; the next one comes after 14 seconds, later sooner
+de_dron jsr grade               ; the next one comes after 8 seconds, later sooner
         asl
         asl
         eor #$ff
         clc
-        adc #180
+        adc #100
         cmp #70
         bcs +
         lda #70
@@ -608,10 +606,10 @@ aim     lda OHD,x
         lda vl
         sta OVZL,x
         rts
-faster  cpx #3                  ; the enemies' shots: half as fast again from the fourth wave on
+faster  cpx #3                  ; the enemies' shots: half as fast again from the second wave on
         bcc fa_x
         ldy wave
-        cpy #4
+        cpy #2
         bcc fa_x
         cmp #$80
         ror
@@ -1041,14 +1039,14 @@ saucer  jsr tome
         adc #1
 sa_turn clc
         adc ang
-        ldy #2
+        ldy #3
         jsr turn
-        lda wave                ; speed
+        lda wave                ; speed: 0.8 of the player's, later 1.3
         asl
-        adc #10
-        cmp #24
+        adc #18
+        cmp #34
         bcc +
-        lda #24
+        lda #34
 +       jsr fly
         jsr avoid
         lda #R_RAM
@@ -1075,11 +1073,11 @@ sa_turn clc
         asl
         eor #$ff
         sec
-        adc #100
+        adc #66
         bcc +
-        cmp #36
+        cmp #22
         bcs ++
-+       lda #36
++       lda #22
 +       clc
         adc aq
         sta OTMR,x
@@ -1208,15 +1206,16 @@ drone   lda tick
         jmp destroy             ; out of fuel
 +       jsr tome
         jsr angle
+        jsr howl
         lda ang
-        ldy #3
+        ldy #4
         jsr turn
-        lda wave
-        clc
-        adc #17
-        cmp #25
+        lda wave                ; 1.4 times as fast as the player, later 1.8
+        asl
+        adc #32
+        cmp #48
         bcc +
-        lda #24
+        lda #48
 +       jsr fly
         lda #R_RAM / 2 + 10
         sta rad

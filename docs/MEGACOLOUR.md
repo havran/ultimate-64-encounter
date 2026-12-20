@@ -13,15 +13,19 @@ F1: another look.
 - **After GAME OVER**: two seconds later a score that is good enough asks for a name of 3 characters (up / down letter,
   left / right place, fire next) and is red in the table; otherwise fire plays again, and after 5 seconds the title comes.
   The table is in memory only: loading the program again brings back the first one.
-- **Waves**: wave n brings n + 2 saucers, at most 8; from wave 3 on two at a time. A wave shot down gives 500
+- **Waves**: wave n brings n + 2 saucers, at most 8; from wave 2 on two at a time. A wave shot down gives 500
   points. Then a gate opens; behind it and the flight the next wave waits, with a shield more and the next of the four looks.
 - **Gate** (`mega/gate.asm`, the idea is the user's): a ring of light some 1270 units ahead, yellow on the radar. It stands in a
   cell without a pillar; whoever goes too far from it finds it somewhere else.
-- **The flight** behind it takes 12 seconds through a dark space without pillars: 800 units a second by itself, the player only
-  turns. Spheres come towards him, at most 16, half of them at his height; the others pass above and below. One that
+- **The flight** behind it takes 12 seconds through a dark space without pillars: the player only turns. It starts with 800 units
+  a second, goes up to 2400 (3200 from wave 4 on) and slows down at the end. Spheres come towards him, at most 16, half of them at his height; the others pass above and below. One that
   hits costs a shield; no hit at all gives 1000 points. Later waves have faster spheres and more of them.
 - **Saucers** (100 points) come out of the mist, circle the player, keep off the pillars and shoot.
-- **Drones** (200 points) come from wave 2 on and head for the player; the HUD warns.
+- **Drones** (200 points) come from wave 2 on and head for the player; the HUD warns. A howl (`mega/howl.asm`, our own sound)
+  tells how near it is: higher, brighter and faster, swelling on the way. It has the SID's third voice and the filter; other effects
+  that want that voice then take the first or second.
+- **Speeds** (the user found the first ones too slow), as multiples of the player's 645 units a second: drones 1.4 to 1.85, saucers 0.8 to 1.3. For
+  comparison the remake's: missile 1.5, saucer 0.83, the fastest part between two worlds 5 (read as reference for timing only).
 - **Shots** bounce off pillars, the player's and the enemy's; a hit after a bounce counts double.
 - 5 shields; after a hit the player is safe for 60 ticks and the border flashes.
 - **Radar**: what is round the player, ahead is up. Yellow: saucers, white: their shots, red: the drone.
@@ -187,7 +191,11 @@ ue2emu 0.8.0, firmware 3.15a:
   also tried: hits, the bonus, the next wave, game over on the way, name and title after it. Without steering: 2 hits in 7 seconds.
   The title and 3 screenshots with random objects once more on PAL: 0 wrong.
 - Real Ultimate (PAL): this version starts, title without a late picture (49 + 56 lines at most after the view ends).
-- Not checked: the sound, how hard the game is for a person, gate and flight on the real Ultimate.
+- **Howl and higher speeds**: the emulator's sound recorded (`--audio-wav`, PAL and NTSC): from 310 to about 1300 Hz, loudness (RMS) from 570 to 8180 in
+  2 seconds; silent in the pause (RMS 0), it ends with the drone and with the game. Waves 2, 5, 8 on PAL and 3, 8 on NTSC, 10 seconds each with 8 saucers to come, and
+  the flight at the speed of wave 8 (NTSC): no late picture, at most 108 lines of 190 (PAL) and 104 of 141 (NTSC). 0 wrong pixels in 6 NTSC screenshots. Flying without
+  steering in wave 1: 3 hits in 7 seconds.
+- Not checked: how it sounds to a person, how hard the game is for a person, gate and flight on the real Ultimate.
 - Not checked: 48 MHz (c64hover could not keep up there).
 
 ## Commands
