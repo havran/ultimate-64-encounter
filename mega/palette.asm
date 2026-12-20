@@ -74,7 +74,6 @@ sp_if   beq +
 +       clc
         rts
 
-palofs  .byte 0, 48, 96, 144
+palofs  .byte 0, 48, 96, 144, 192
 PALS    .binary "scene_pal.bin"
-MATT    = PALS + 4 * 48         ; 8 * step of the fog + shade -> colour number
-        .cerror * - MATT != 21 * 8, "scene_pal.bin has another size"
+        .cerror * - PALS != 5 * 48, "scene_pal.bin has another size"

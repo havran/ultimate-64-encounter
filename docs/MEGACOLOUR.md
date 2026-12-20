@@ -14,7 +14,12 @@ F1: another look.
   left / right place, fire next) and is red in the table; otherwise fire plays again, and after 5 seconds the title comes.
   The table is in memory only: loading the program again brings back the first one.
 - **Waves**: wave n brings n + 2 saucers, at most 8; from wave 3 on two at a time. A wave shot down gives 500
-  points and a shield, and the next one has the next of the four looks.
+  points. Then a gate opens; behind it and the flight the next wave waits, with a shield more and the next of the four looks.
+- **Gate** (`mega/gate.asm`, the idea is the user's): a ring of light some 1270 units ahead, yellow on the radar. It stands in a
+  cell without a pillar; whoever goes too far from it finds it somewhere else.
+- **The flight** behind it takes 12 seconds through a dark space without pillars: 800 units a second by itself, the player only
+  turns. Spheres come towards him, at most 16, half of them at his height; the others pass above and below. One that
+  hits costs a shield; no hit at all gives 1000 points. Later waves have faster spheres and more of them.
 - **Saucers** (100 points) come out of the mist, circle the player, keep off the pillars and shoot.
 - **Drones** (200 points) come from wave 2 on and head for the player; the HUD warns.
 - **Shots** bounce off pillars, the player's and the enemy's; a hit after a bounce counts double.
@@ -35,8 +40,9 @@ F1: another look.
   fetch text: the vertical scroll in `$d011` is changed in every line so that it never matches. The VIC then shows
   the byte at the end of its bank (`$7fff`), which has to be 0. The technique is c64hover's (`mega/engine.asm`).
 - **Objects** (`mega/objects.asm`): images of 31 x 32 or 31 x 16 pixels, scaled line by line into the patterns, the
-  farthest first; nearer pillars cover them. A line that shows one gets a pattern of its own (74 in all). Drawing stops
+  farthest first; nearer pillars cover them. A line that shows one gets a pattern of its own (68 in all, 64 between the waves). Drawing stops
   at raster line 60, so with very many of them the last lines of one could be missing, but the picture is in time.
+- The sphere's image is stored as runs (153 bytes) and unpacked into 4 pages that hold patterns in the rest of the game.
 - The title's letters are squares of 2 pixels x 4 lines with a shadow, drawn before the objects.
 - Messages are letters of 4 x 7 pixels, twice as high, with a black shadow.
 - **No picture is stored.** Plain lines are the same until a pillar begins or gets wider, so a picture has some
@@ -91,18 +97,21 @@ F1: another look.
 ## Memory
 | Range | What |
 |---|---|
+| `$0200-$0279` | which lines have a pattern of their own |
+| `$0400-$07ff` | 4 patterns, or the sphere |
 | `$0300-$03bf` | colours of the objects' images, places of the radar's sprites |
 | `$0801-$1fff` | code (the line alone 1560 bytes, its patching 480), sound |
 | `$2000-$2dff` | the 28 line tables (made at every cut); before that the start screen |
-| `$2e00-$41b1` | objects, the game's rules, HUD |
+| `$2e00-$43ec` | objects, the game's rules, gate and flight, HUD |
 | `$4400-$47ff` | text screen, 3 sprites |
 | `$4800-$4a27` | its characters |
-| `$4a28-$4ecb` | title, table of the best scores, entering a name |
-| `$5000-$67ff` | 24 patterns; before that the objects' images |
+| `$4a28-$4f78` | title, table of the best scores, entering a name, distance and shade -> colour |
+| `$5000-$554a` | gate, sphere, the rest of the flight's code |
+| `$5600-$67ff` | 18 patterns; before that the objects' images |
 | `$6800-$7dff` | patterns of the 22 lines with clouds, sun, stars |
 | `$7e00-$7fff` | the palettes and the code that sends them; `$7fff` is 0 for the VIC |
 | `$8000-$80ff` | four moods |
-| `$8100-$89e5` | hills, clouds, sun, stars |
+| `$8100-$89e5` | hills, clouds, sun, stars; the look of the space between two waves |
 | `$89e6-$a7ff` | tables of the projection, `field.asm`, the game's walking and world, the drone's image |
 | `$a800-$b3ff` | patterns of the 12 lines with hills |
 | `$b400-$b7ff` | multiplication tables (made at start) |
@@ -172,7 +181,13 @@ ue2emu 0.8.0, firmware 3.15a:
   on PAL (108 once, when it starts; of 190) and 110 on NTSC (of 141). 0 wrong pixels in 4 PAL and 4 NTSC screenshots (the four looks; once without
   the command interface). Tried: fire and SPACE start; game over by a real hit; name entered, places moved down; a low
   score: fire plays again, or the title comes by itself; start with the turbo off and switched on later.
-- Not checked: the sound, how hard the game is for a person, the title on the real Ultimate.
+- **Gate and flight**: 0 wrong pixels in 5 PAL and 9 NTSC screenshots of the flight with 6 to 9 spheres in view (one wave of them
+  at the pace of wave 7), 2 NTSC ones without the command interface, and 2 of the gate on PAL. No late picture: the next one is ready at most 105 lines after the
+  view ends on PAL (of 190) and 104 on NTSC (of 141). A script played wave 1 to its end, walked into the gate and flew (NTSC);
+  also tried: hits, the bonus, the next wave, game over on the way, name and title after it. Without steering: 2 hits in 7 seconds.
+  The title and 3 screenshots with random objects once more on PAL: 0 wrong.
+- Real Ultimate (PAL): this version starts, title without a late picture (49 + 56 lines at most after the view ends).
+- Not checked: the sound, how hard the game is for a person, gate and flight on the real Ultimate.
 - Not checked: 48 MHz (c64hover could not keep up there).
 
 ## Commands
@@ -185,7 +200,7 @@ python -I mega/emu.py load [old] | shot OUT.png | check OUT.png     (own ue2emu,
 `emu.py check` pauses the game (it stays paused). `emu.py lists COUNT` compares the draw lists at random places.
 
 ## Open
-- Tuning by playing: speeds, how often they shoot, number of enemies. Later: a gate between the waves, more kinds of
+- Tuning by playing: speeds, how often they shoot, number of enemies. Later: more kinds of
   enemies, the table of best scores kept on a disk.
 - A pillar's dark side is black by day, like the border around the picture: very near ones look cut out there.
 - 320 pixels: no time for a table per pixel; would need stored lines in final colours.

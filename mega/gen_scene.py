@@ -67,7 +67,10 @@ OWN = [
     dict(name="dawn", stars=0, clouds=(1, 5), hills=(2, 10), sun=3, colours="000000 ffffff b49cb8 ffe468 6ca4c8 eebcae f4d6c8 b8c8a4"
          " 7ea482 f03c30 846c9c 3a3a4e 64687c 9298a4 c4c2c4 fffaf0"),
 ]
-for _m in OWN:
+# The space between two waves: no pillars, no hills; 10 is a planet, 11..15 are the spheres.
+SPACE = dict(name="space", stars=1, clouds=(5, 2), hills=(5, 5), sun=10, colours="000000 ffffff 0e0b30 ffe468 060416 1d1150 6c3ca8 35196c"
+             " 060416 f03c30 a860b8 0c3040 186478 30a0b0 78dce0 e0ffff")
+for _m in OWN + [SPACE]:
     _m.update(rgb=[tuple(bytes.fromhex(c)) for c in _m["colours"].split()], middle=2, sky=4, low=5, veil=6, mist=6,
               haze=7, ground=8, use=[11, 12, 13, 14, 15])
 
@@ -84,6 +87,8 @@ MOODS = [
     dict(name="dawn", sky=3, ground=13, mist=14, haze=3, hills=(4, 6), clouds=(1, 10), sun=7, stars=0,
          pillar=(0x101010, 0xf0e8e0), use=[0, 11, 12, 15, 1]),
 ]
+OLDSPACE = dict(name="space", sky=0, ground=0, mist=14, haze=6, hills=(0, 0), clouds=(11, 11), sun=12, stars=1, veil=6,
+                pillar=(0x404040, 0xc0c0c0), use=[11, 12, 15])
 CLOSE = 50000                             # the largest colour distance of two colours dotted on a pillar
 FINE = (FOGS - 1) * SHADES + 1            # steps of the fog: one shade after the other changes
 HILL, CLOUD, SUN, STAR = (4 * (1 + FOGS * SHADES) + i for i in (0, 2, 4, 5))
@@ -211,6 +216,10 @@ def record(m):
                  + [m["sun"], m["stars"], m["sky"], m["ground"], m["mist"], m["haze"], m.get("low", m["sky"]), m.get("veil", m["sky"]), m.get("middle", m["sky"])]).ljust(64, b"\0")
 
 
+def looks(own=True):
+    return OWN + [SPACE] if own else MOODS + [OLDSPACE]
+
+
 def kind(y):
     """What is behind everything in line y: 0 sky, 1 ground, 2 mist, 3 haze, 4 low sky, 5 mist in it, 6 its middle."""
     if y < HALF:
@@ -220,7 +229,7 @@ def kind(y):
 
 def table(k, own=True):
     """The 128 colours of every line in mood number k, as the C64 makes them (low nibbles count)."""
-    t, r = bytearray(), record((OWN if own else MOODS)[k])
+    t, r = bytearray(), record(looks(own)[k])
     mats = FOGS * SHADES
     for y in range(LINES):
         back = r[2 * mats + 6 + kind(y)]
@@ -369,14 +378,14 @@ def patterns(dl):
 
 
 # ------------------------------------------------------------ objects: shots, enemies, explosions
-POOL = MAXP + 28                          # pages for patterns: those the pillars leave are for lines with objects
+POOL = MAXP + 22                          # pages for patterns: those the pillars leave are for lines with objects
 COLS = 31                                 # an image: 32 or 16 rows of 31 colour numbers and a 0; 0 = nothing there
-SHOT, FOESHOT, SAUCER, DRONE, BURST, SMOKE = range(6)
+SHOT, FOESHOT, SAUCER, DRONE, BURST, SMOKE, GATE, BALL, GATE2 = range(9)
 # half the width of a pillar at the same place (at most 192 eighths of a pixel) * these / 256, + a constant:
 # width, height, how far the middle is below the horizon; then the image's rows
 SIZES = [(16, 1, 32, 2, 64, 16), (16, 1, 32, 2, 8, 16), (84, 0, 64, 0, -20, 32), (40, 1, 50, 1, -10, 16),
-         (64, 0, 0, 0, -20, 32), (64, 0, 0, 0, -20, 32)]
-MAXW, MAXH, MAXBURST = 63, 48, 38
+         (64, 0, 0, 0, -20, 32), (64, 0, 0, 0, -20, 32), (56, 0, 84, 0, 0, 16), (44, 1, 84, 2, 0, 32)]
+MAXW, MAXH, MAXBURST = 63, 63, 38
 
 
 def make_images():
@@ -443,6 +452,31 @@ def make_images():
                 return colour
         return None
     image(smoke, 32)
+    sparks = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(.05, .6)) for _ in range(26)]
+
+    def gate(frame):                       # a ring of light round a dark hole with sparks
+        def f(x, y):
+            r = math.hypot(x, y)
+            if r > 1:
+                return None
+            if r > .9:
+                return RED
+            if r > .68:
+                return (YELLOW, WHITE)[int(math.atan2(y, x) / math.pi * 8 + 8 + frame) & 1]
+            return WHITE if any(math.hypot(x - q * math.cos(a), y - q * math.sin(a)) < .05 for a, q in sparks[frame::2]) else 0
+        return f
+
+    def ball(x, y):
+        r = math.hypot(x, y)
+        if r > 1:
+            return None
+        if math.hypot(x - .34, (y + .42) * 1.2) < .17:
+            return WHITE
+        light = .5 * x - .6 * y + .62 * math.sqrt(1 - r * r)
+        return 11 + max(0, min(4, int(2.4 + 2.7 * light)))
+    image(gate(0), 16)
+    image(ball, 32)
+    image(gate(1), 16)
     return [[[DIRECT + c if c is not None else 0 for c in row] for row in im] for im in res]
 
 
@@ -461,12 +495,17 @@ def place(state, obj):
     c8, hw, d = q
     h8 = min(hw, 192)
     wm, wa, hm, ha, om, _ = SIZES[kind]
-    w, h, off = (h8 * wm >> 8) + wa, min(MAXH, (h8 * hm >> 8) + ha), h8 * abs(om) >> 8
-    if kind >= BURST:
+    w, h, off = (h8 * wm >> 8) + wa, min(MAXH, (h8 * hm >> 8) + ha), h8 * (52 if kind == BALL else abs(om)) >> 8
+    if kind in (BURST, SMOKE):
         w = min(MAXBURST, h8 * (wm + 4 * age) >> 8)
         h = w + (w >> 2)
     if d >= FAR - RISE:                    # it comes out of the mist too
         h, off = h * (FAR - d) + 15 >> 4, off * (FAR - d) >> 4
+    if kind == BALL:                       # on the player's level, above, below
+        om = (0, -1, 1)[age]
+        off = off if age else 0
+    if kind == GATE and age:
+        kind = GATE2
     w, h = max(w, 1), max(h, 1)
     left = (c8 >> 3) - (w >> 1)
     if left >= WIDTH or left + w <= 0:
@@ -474,7 +513,7 @@ def place(state, obj):
     return hw, left, w, HALF - (h >> 1) + (off if om >= 0 else -off), h, kind
 
 
-def put_objects(state, dl, kinds, lines, objects, text="", title=False):
+def put_objects(state, dl, kinds, lines, objects, text="", title=False, space=False):
     """Draw text and objects into the lines, the farthest first, as the C64 does it: where a nearer pillar is in the
     column nothing is drawn; a plain line needs a page of its own (if there are none left, it stays as it is)."""
     owner = [None] * WIDTH
@@ -483,7 +522,7 @@ def put_objects(state, dl, kinds, lines, objects, text="", title=False):
         for x in range(s[0], s[1] + 1) if s else ():
             owner[x] = e[0]
     ours = set(range(HALF - MIST - HILLS, HALF - MIST)) | set(SKYLINES)
-    free = POOL - kinds
+    free = POOL - kinds - (4 if space else 0)
 
     def claim(y):
         nonlocal free
@@ -611,10 +650,10 @@ def make_hud():
     return data
 
 
-def picture(state, tab, drift=0, objects=(), text="", title=False):
+def picture(state, tab, drift=0, objects=(), text="", title=False, space=False):
     """The colour of every pixel; tab = table(mood); objects: see place; text: a message
-    in the view; title: the big letters too."""
-    dl = draw_list(state)
+    in the view; title: the big letters too; space: between two waves."""
+    dl = [] if space else draw_list(state)
     rows, kinds = patterns(dl)
     lines = [rows[HALF - y if y < HALF else y - HALF + 1] for y in range(LINES)]
     view = TURN * state[6] + state[7] * TURN // 256
@@ -622,7 +661,7 @@ def picture(state, tab, drift=0, objects=(), text="", title=False):
         row = lines[HALF - MIST - h][:]
         for x in range(WIDTH):
             v = SKY[0][(view + x) % RING]
-            if row[x] < 4 and (v & 127) >= h:
+            if row[x] < 4 and (v & 127) >= h and not space:
                 row[x] = HILL + (1 if v & 128 else 0)
         lines[HALF - MIST - h] = row
     for y, things in zip(SKYLINES, SKY[1]):
@@ -633,7 +672,7 @@ def picture(state, tab, drift=0, objects=(), text="", title=False):
                 if x < WIDTH and row[x] < 4:
                     row[x] = colour
         lines[y] = row
-    put_objects(state, dl, kinds, lines, objects, text, title)
+    put_objects(state, dl, kinds, lines, objects, text, title, space)
     return [[tab[y * 128 + c] for c in lines[y]] for y in range(LINES)]
 
 
@@ -672,14 +711,13 @@ def main(argv):
             things += bytes((x & 255, x >> 8, width, colour, drifts))
     hills = bytes(SKY[0] + SKY[0][:WIDTH])
     with open(os.path.join(HERE, "scene_sky.bin"), "wb") as f:
-        f.write(hills + bytes(96) + bytes(a & 255 for a in at) + bytes(a >> 8 for a in at) + bytes(SKYLINES) + things)
+        f.write(hills + record(SPACE) + bytes(32) + bytes(a & 255 for a in at) + bytes(a >> 8 for a in at) + bytes(SKYLINES) + things)
     with open(os.path.join(HERE, "scene_day.bin"), "wb") as f:
         f.write(b"".join(map(record, OWN)))
     with open(os.path.join(HERE, "scene_old.bin"), "wb") as f:
-        f.write(b"".join(map(record, MOODS)))
+        f.write(b"".join(map(record, looks(False))))
     with open(os.path.join(HERE, "scene_pal.bin"), "wb") as f:
-        f.write(bytes(x for m in OWN for c in m["rgb"] for x in c))
-        f.write(bytes(material(n, i) if i < SHADES else 0 for n in range(FINE) for i in range(8)))
+        f.write(bytes(x for m in looks() for c in m["rgb"] for x in c))
     words = [v.RCP, [v.rq(i) for i in range(256)], [v.rd(v.s8(i)) for i in range(256)]]
     maths = b"".join(bytes(w & 255 for w in t) + bytes(w >> 8 for w in t) for t in words)
     maths += bytes(map(step_of, range(512))) + bytes(8 * fog_of(d) for d in range(256))
@@ -696,6 +734,16 @@ def main(argv):
     put["scene_rows.bin"] = bytes(4 * kind(y) + (y & 3) for y in range(LINES))
     put["scene_font.bin"] = bytes(FONT[c][r] for r in range(7) for c in CHARS)
     put["scene_hud.bin"] = make_hud()
+    put["scene_mat.bin"] = bytes(material(n, i) if i < SHADES else 0 for n in range(FINE) for i in range(8))
+    put["scene_gate.bin"] = bytes(c for im in (GATE, GATE2) for row in IMAGES[im] for c in row)
+    runs = []                              # the sphere: runs of at most 32 pixels
+    for c in (c for row in IMAGES[BALL] for c in row):
+        k = (0, *range(DIRECT + 11, DIRECT + 16), DIRECT + WHITE).index(c)
+        if runs and runs[-1][0] == k and runs[-1][1] < 32:
+            runs[-1][1] += 1
+        else:
+            runs.append([k, 1])
+    put["scene_ball.bin"] = bytes(k << 5 | n - 1 for k, n in runs)
     put["scene_logo.bin"] = bytes(int("".join(map(str, r[i:i + 8])), 2) for r in LOGO for i in range(0, 64, 8)) + bytes(DIRECT + c for c in LOGOCOL)
     put["scene_rim.bin"] = bytes(radar_half(dy + 1) - 2 for dy in range(RADARY - 1))
     put["scene_atan.bin"] = bytes(int(math.atan(t / 64) * 128 / math.pi + .5) for t in range(65))

@@ -6,9 +6,13 @@ gstate  = $47           ; what is going on:
 G_PLAY  = 0
 G_INTRO = 1             ; "WAVE n"
 G_CLEAR = 2             ; the wave is over
-G_OVER  = 3
-G_NAME  = 4             ; the name for the table: title.asm
-G_TITLE = 5
+G_GATE  = 3             ; the gate to the next one is open: gate.asm
+G_WARP  = 4             ; ... and the way behind it
+G_OVER  = 5
+G_NAME  = 6             ; the name for the table: title.asm
+G_TITLE = 7
+N_PERFECT = 8           ; messages that belong to no state
+N_THERE = 9
 gtimer  = $48           ; ticks left of that
 shields = $49
 wave    = $4a           ; 1..99
@@ -76,6 +80,8 @@ play    jsr noises
 +       jsr title
         jmp pl_world
 pl_alive
+        cmp #G_WARP
+        beq pl_world
         jsr trigger
         jsr update_player       ; twice the normal game's speed: two steps, each with its collisions,
         lda joy                 ; but the turn only once
@@ -86,7 +92,12 @@ pl_world
         lda joy
         and #16
         sta oldfire
-        ldx #0
+        lda mood
+        cmp #SPACE
+        bne +
+        jsr warp
+        jmp pl_num
++       ldx #0
 pw_shot stx si
         lda OKIND,x
         beq +
@@ -98,6 +109,8 @@ pw_shot stx si
 pw_foe  stx si
         lda OKIND,x
         beq pw_next
+        cmp #K_GATE
+        beq pw_gate
         cmp #K_BURST
         bcs pw_bang
         cmp #K_DRONE
@@ -105,6 +118,8 @@ pw_foe  stx si
         jsr saucer
         jmp pw_next
 pw_bang jsr explode
+        jmp pw_next
+pw_gate jsr gate
         jmp pw_next
 pw_dron jsr drone
 pw_next ldx si
@@ -115,23 +130,22 @@ pw_next ldx si
         lda gstate
         cmp #G_TITLE
         beq +
+        lda mood                ; (he has just gone through the gate)
+        cmp #SPACE
+        beq +
         jsr radar
-        lda dirty
+pl_num  lda dirty
         beq +
         jsr numbers
 +       rts
 
 ; ------------------------------------------------------------ the course of the game
-newgame ldx #SLOTS - 1
-        lda #0
+newgame jsr clearobj
         sta score
         sta score + 1
         sta score + 2
         sta flash
         sta stopped
--       sta OKIND,x
-        dex
-        bpl -
         jsr world_init
         jsr hud_game
         lda bs1                 ; the score to beat
@@ -169,18 +183,21 @@ newwave lda wave                ; a look for each wave
         jsr sfx
         lda #G_INTRO
 setstate sta gstate
+        sta note
         ldx #TEXTY              ; where its message is
         cmp #G_TITLE
         bne +
         ldx #TITLETOP
 +       stx msgtop
+        jmp say
+tell    sta note                ; another message: A
 ; the message that belongs to the state
 say     ldx #M_NONE - msgs
         lda stopped
         beq +
         ldx #M_PAUSE - msgs
         bne sy_put
-+       ldy gstate
++       ldy note
         ldx sy_msg,y
 sy_put  ldy #0
 -       lda msgs,x
@@ -227,16 +244,22 @@ M_PAUSE .text "PAUSED", $ff
 M_INTRO .text "WAVE ", $ff
 M_CLEAR .text "WAVE CLEAR", $ff
 M_OVER  .text "GAME OVER", $ff
+M_GATE  .text "ENTER THE GATE", $ff
+M_WARP  .text "FLY THROUGH", $ff
+M_PERF  .text "PERFECT 1000", $ff
+M_THERE .text "GOT THROUGH", $ff
 M_NAME  .text "YOUR NAME  ", $ff
 M_TITLE .text "ULTIMATE 64", $ff
         .enc "none"
-sy_msg  .byte M_NONE - msgs, M_INTRO - msgs, M_CLEAR - msgs, M_OVER - msgs, M_NAME - msgs, M_TITLE - msgs
+sy_msg  .byte M_NONE - msgs, M_INTRO - msgs, M_CLEAR - msgs, M_GATE - msgs, M_WARP - msgs, M_OVER - msgs, M_NAME - msgs, M_TITLE - msgs
+        .byte M_PERF - msgs, M_THERE - msgs
+note    .byte 0
 
 ; what comes next: the end of a message, the next saucer or drone, the end of the wave
 director
         lda gstate
         beq di_play
-        cmp #G_OVER
+        cmp #G_GATE
         bcs di_x
         dec gtimer
         bne di_x
@@ -244,7 +267,9 @@ director
         bne +
         lda #G_PLAY
         jmp setstate
-+       inc wave                ; the next one
++       jmp togate
+nextwave
+        inc wave                ; the next one
         lda wave
         cmp #100
         bcc +
@@ -361,7 +386,7 @@ arrive  sta OHD,x
         sta OHD,x
         rts
 ar_part sta MUL_A
-        lda #17
+ar_len  lda #17
         sta MUL_B
         jsr mul_s8
         ldx si
@@ -1365,7 +1390,9 @@ ra_one  stx si
         lda OKIND,x
         beq ra_next
         cmp #K_BURST
-        bcs ra_next
+        beq ra_next
+        cmp #K_SMOKE
+        beq ra_next
         jsr tome
         lda cdx                 ; / 32
         ldy cdx + 1

@@ -294,6 +294,10 @@ field   ldy heading
         lda #0
         sta found
         sta fz
+        lda mood                ; no pillars between two waves
+        cmp #SPACE
+        bne fi_row
+        rts
 fi_row  ldy fz                  ; the row's share of depth and distance to the right
         lda midd + 1
         ora #$7f

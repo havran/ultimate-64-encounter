@@ -82,12 +82,13 @@ def counters():
 
 def objects():
     """(objects as place() of gen_scene.py wants them, the message, is it the title?) from the C64's memory."""
-    at, n = labels(), 9
+    at = labels()
+    n = at["MSLOTS"]
     o = mem(at["OKIND"], 8 * n)
     things = [(o[i] - 1, o[n + i], o[3 * n + i] + 256 * o[4 * n + i], o[6 * n + i] + 256 * o[7 * n + i]) if o[i] else None for i in range(n)]
     length = mem(at["textlen"], 1)[0]
     text = "".join(g.CHARS[c] for c in mem(at["TEXTBUF"], length)) if length else ""
-    return things, text, mem(at["gstate"], 1)[0] == 5
+    return things, text, mem(at["gstate"], 1)[0] == at["G_TITLE"]
 
 
 def lists(count):
@@ -167,8 +168,8 @@ def compare(path, state, mood, own, ntsc=0, drift=0, objects=((), "", False)):
     """Sample the middle of every pixel (the emulator scales the picture: 10/3 x 3.6, NTSC x 4) and count the
     wrong ones. The place is searched a few screen dots around the expected one."""
     shot = unpng(path)
-    palette = tuple(g.rgb_of((g.OWN if own else g.MOODS)[mood]))
-    want = [[palette[c] for c in r] for r in g.picture(state, g.table(mood, own), drift, *objects)]
+    palette = tuple(g.rgb_of(g.looks(own)[mood]))
+    want = [[palette[c] for c in r] for r in g.picture(state, g.table(mood, own), drift, *objects, space=mood == 4)]
     sx, sy, top = 20 / 3, (4 if ntsc else 3.6), (188 if ntsc else 238)
 
     def wrong(ox, oy, step):
@@ -191,8 +192,14 @@ def main(argv):
             control("wait 200")
             if 0 < counters()["frames"] < 1000:  # (more: BASIC's own bytes there)
                 break
-        if "title" not in argv:
-            control("wait 300", "key space 60")
+        at = labels()
+        for i in range(20):                 # the title; SPACE starts the game
+            control("wait 200")
+            title = mem(at["gstate"], 1)[0] == at["G_TITLE"]
+            if title and "title" not in argv:
+                control("key space 60")
+            elif title or i:
+                break
         print("started" if k < 59 else "did not start", os.path.basename(prg))
     elif argv[0] == "shot":
         control("png " + os.path.abspath(argv[1]).replace("\\", "/"))
@@ -200,7 +207,7 @@ def main(argv):
     elif argv[0] == "check":
         if not counters()["stopped"]:
             at = labels()
-            if mem(at["gstate"], 1)[0] == 5:    # the title: SPACE would start the game
+            if mem(at["gstate"], 1)[0] == at["G_TITLE"]:    # the title: SPACE would start the game
                 control("monitor wr ram %04x 01" % at["stopped"])
             else:
                 control("key space 80")

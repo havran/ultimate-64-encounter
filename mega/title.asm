@@ -109,13 +109,16 @@ LOGOS   .binary "scene_logo.bin"        ; 7 * 8 bytes, then the rows' colours
 LOGOCOL = LOGOS + 56
 
 ; ------------------------------------------------------------ the title
-totitle ldx #SLOTS - 1
-        lda #0
+totitle jsr clearobj
         sta flash
         sta stopped
--       sta OKIND,x
-        dex
-        bpl -
+        lda mood
+        cmp #SPACE
+        bne +
+        lda #0
+        sta mood
+        jsr newmood
++
         lda #1                  ; (its saucer is a slow one)
         sta wave
         jsr world_init

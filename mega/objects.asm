@@ -4,6 +4,7 @@
 ; of its lines. A line whose pattern is used elsewhere too gets a copy of its own first (claim). Columns where a
 ; nearer pillar stands take the empty column of the image. The images lie in the RAM under the I/O area.
 
+MSLOTS  = 16            ; all places: between two waves every one is for a sphere
 SLOTS   = 9             ; places for objects: 0-2 the player's shots, 3-5 the enemies', 6, 7 saucers, 8 drone
 K_SHOT  = 1             ; kinds (OKIND), 0 = empty
 K_FOE   = 2
@@ -11,12 +12,15 @@ K_SAUCER = 3
 K_DRONE = 4
 K_BURST = 5             ; explosions: the first, the later picture
 K_SMOKE = 6
+K_GATE  = 7             ; its OAGE: which of two images
+K_BALL  = 8             ; spheres between two waves; OAGE: 0 at the player's height, 1 above, 2 below
 VIEWH   = LINES
 TEXTY   = 24            ; first line of a message in the game
+GATEIMG = $5000         ; 2 * 512 bytes
 POOL    = MAXP + 4 + ((SKYP - SPAREP) >> 8)     ; pages: those the pillars leave are for lines with objects
 LASTLINE = 60           ; raster line at which drawing stops, so that the picture is never late
 MAXW    = 63
-MAXH    = 48
+MAXH    = 63
 MAXBURST = 38
 C_BLACK = 112
 C_WHITE = 112 + 1       ; the colours that are the same in every mood, as colour numbers
@@ -24,34 +28,33 @@ C_YELLOW = 112 + 3
 C_RED   = 112 + 9
 
 OKIND   = $cd50         ; the objects
-OAGE    = OKIND + SLOTS ; of an explosion
-OXF     = OAGE + SLOTS  ; place: fraction, low, high
-OXL     = OXF + SLOTS
-OXH     = OXL + SLOTS
-OZF     = OXH + SLOTS
-OZL     = OZF + SLOTS
-OZH     = OZL + SLOTS
-OVXL    = OZH + SLOTS   ; steps
-OVXH    = OVXL + SLOTS
-OVZL    = OVXH + SLOTS
-OVZH    = OVZL + SLOTS
-OHD     = OVZH + SLOTS  ; heading
-OTMR    = OHD + SLOTS   ; time left
-OMISC   = OTMR + SLOTS  ; shots: 1 = it has bounced; saucers: the side they circle to
-PKIND   = OMISC + SLOTS ; those on the screen: kind
-PWID    = PKIND + SLOTS
-PHEI    = PWID + SLOTS
-PTOP    = PHEI + SLOTS
-PLL     = PTOP + SLOTS  ; left pixel, signed
-PLH     = PLL + SLOTS
-PHL     = PLH + SLOTS   ; hw
-PHH     = PHL + SLOTS
-PORD    = PHH + SLOTS   ; their order, far to near
-TEXTBUF = PORD + SLOTS  ; the message: characters
-        .cerror TEXTBUF + 20 > $ce60, "too many fields"
+OAGE    = OKIND + MSLOTS ; of an explosion
+OXF     = OAGE + MSLOTS  ; place: fraction, low, high
+OXL     = OXF + MSLOTS
+OXH     = OXL + MSLOTS
+OZF     = OXH + MSLOTS
+OZL     = OZF + MSLOTS
+OZH     = OZL + MSLOTS
+OVXL    = OZH + MSLOTS   ; steps
+OVXH    = OVXL + MSLOTS
+OVZL    = OVXH + MSLOTS
+OVZH    = OVZL + MSLOTS
+OHD     = OVZH + MSLOTS  ; heading
+OTMR    = OHD + MSLOTS   ; time left
+OMISC   = OTMR + MSLOTS  ; shots: 1 = it has bounced; saucers: the side they circle to
+PKIND   = OMISC + MSLOTS ; those on the screen: kind
+PWID    = PKIND + MSLOTS
+PHEI    = PWID + MSLOTS
+PTOP    = PHEI + MSLOTS
+PLL     = PTOP + MSLOTS  ; left pixel, signed
+PLH     = PLL + MSLOTS
+PHL     = PLH + MSLOTS   ; hw
+PHH     = PHL + MSLOTS
+PORD    = PHH + MSLOTS   ; their order, far to near
+TEXTBUF = PORD + MSLOTS  ; the message: characters
+        .cerror TEXTBUF + 20 > $cf00, "too many fields"
 COLT    = $0300         ; column of the image for every pixel
-MINE    = $ce60         ; not 0: the line has a pattern of its own
-        .cerror MINE + VIEWH > $cf00, "too many lines"
+MINE    = $0200         ; not 0: the line has a pattern of its own
 
 ob_n    = $15           ; objects on the screen
 ob_i    = $16           ; the one at work
@@ -69,6 +72,7 @@ ob_y    = $24           ; line
 ob_c    = $25           ; lines left
 ob_r    = $26           ; pillars farther away
 ob_p    = $27           ; page of the image
+ob_sgn  = $a5           ; not 0: below the horizon
 
 objects ldx #VIEWH - 1
 -       lda mine0,x
@@ -92,7 +96,7 @@ oo_in   ldx ob_i
         jsr place_it
 oo_next inc ob_i
         lda ob_i
-        cmp #SLOTS
+        cmp #MSLOTS
         bne oo_in
         lda ob_n
         beq oo_x
@@ -146,7 +150,9 @@ pl_go   lda hw + 1
 pl_h8   sta MUL_A
         ldx ob_k
         cpx #K_BURST
-        bcs pl_bang
+        beq pl_bang
+        cpx #K_SMOKE
+        beq pl_bang
         lda sz_w - 1,x
         jsr ob_mul
         ldx ob_k
@@ -182,6 +188,20 @@ pl_mid  ldx ob_k
         lda sz_m - 1,x
         jsr ob_mul
         sta ob_m
+        ldy #1
+        ldx ob_k
+        cpx #K_SAUCER
+        bcc pl_sgn
+        dey
+        cpx #K_BALL
+        bne pl_sgn
+        ldx ob_i
+        lda OAGE,x
+        bne +
+        sta ob_m
++       lsr
+        tay
+pl_sgn  sty ob_sgn
         lda fd                  ; in the last cell it rises out of the mist
         cmp #FAR - RISE
         bcc pl_size
@@ -245,12 +265,13 @@ pl_put  ldx ob_n
         lda #HALF
         sec
         sbc t24
-        ldy ob_k
-        cpy #K_SAUCER
-        bcs +
+        ldy ob_sgn
+        beq +
+        clc
         adc ob_m                ; below the horizon
         jmp pl_top
-+       sbc ob_m
++       sec
+        sbc ob_m
 pl_top  sta PTOP,x
         lda ob_l
         sta PLL,x
@@ -288,13 +309,13 @@ pl_sh4  lda MUL_LO
         rts
 
 ; the kinds: half the width of a pillar there * these / 256, + a constant (SIZES in gen_scene.py)
-sz_w    .byte 16, 16, 84, 40, 64, 64
-sz_wa   .byte 1, 1, 0, 1, 0, 0
-sz_h    .byte 32, 32, 64, 50, 0, 0
-sz_ha   .byte 2, 2, 0, 1, 0, 0
-sz_m    .byte 64, 8, 20, 10, 20, 20     ; below the horizon, from the saucer on above it
-sz_img  .byte (>IMG), (>IMG) + 2, (>IMG) + 4, (>IMG2), (>IMG) + 8, (>IMG) + 12
-sz_rows .byte 1, 1, 0, 1, 0, 0          ; 16 rows
+sz_w    .byte 16, 16, 84, 40, 64, 64, 56, 44
+sz_wa   .byte 1, 1, 0, 1, 0, 0, 0, 1
+sz_h    .byte 32, 32, 64, 50, 0, 0, 84, 84
+sz_ha   .byte 2, 2, 0, 1, 0, 0, 0, 2
+sz_m    .byte 64, 8, 20, 10, 20, 20, 0, 52      ; below the horizon, from the saucer on above it
+sz_img  .byte (>IMG), (>IMG) + 2, (>IMG) + 4, (>IMG2), (>IMG) + 8, (>IMG) + 12, >GATEIMG, BALLPG
+sz_rows .byte 1, 1, 0, 1, 0, 0, 1, 0          ; 16 rows
 
 ; number X of those on the screen; carry set: no time left
 draw_it ldy #0                  ; how many pillars are farther away
@@ -464,7 +485,7 @@ dw_late sec
 
 ; a pattern of its own for line X; carry set: there is none left. Keeps X
 claim   ldy ob_free
-        cpy #POOL - 1
+        cpy poolend
         bcs +
         iny
         sty ob_free
@@ -565,6 +586,7 @@ ms_char ldy TEXTBUF,x
         rts
 
 textlen .byte 0
+poolend .byte 0                 ; the last page for lines
 msgtop   .byte TEXTY
 textcol .byte C_WHITE
 fontlo  .for r = 0, r < 7, r += 1

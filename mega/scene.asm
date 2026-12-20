@@ -104,12 +104,13 @@ KINDS   = 7
 SCREEN  = $4400         ; the text below the view: 3 of its rows are seen (VIC bank 1)
 BLIPS   = SCREEN + $180 ; sprites: points on the radar
 CHARSET = $4800
-SPAREP  = $5000         ; 24 more pages for patterns; before that the images come from here
+SPAREP  = $5600         ; 18 more pages for patterns; before that the images come from here
 IMG     = $d000         ; the images of the objects (RAM under the I/O area)
 COLS    = 31            ; their empty column
 SKYP    = $6800         ; the patterns of lines with clouds, sun, stars, a page each
 DAY     = $8000
 SKYDATA = DAY + MOODS * KEYLEN   ; a page boundary: hills, ring of 1024 + 160
+SPACEREC = SKYDATA + 1184 ; the fifth mood: between two waves
 THINGS  = SKYDATA + $500 ; low, high bytes of the lists (from here), the lines, the lists
 HEADL   = $cd00         ; line above the horizon -> first pillar that changes there, $ff none
 PATNO   = $cf00         ; page of the pattern of every line
@@ -216,6 +217,11 @@ start   sei
         sta DAY,x
         inx
         bne -
+        ldx #KEYLEN - 1
+-       lda oldmoods + 256,x
+        sta SPACEREC,x
+        dex
+        bpl -
 +
         ldx #0                  ; the images to their place, the panel stays where it is
         ldy #16
@@ -383,6 +389,9 @@ ct_stop lda #1
         beq +
         cmp #0
         bne +
+        lda mood
+        cmp #SPACE
+        beq +
         jsr nextmood
 +       lda stopped
         bne ct_x
@@ -443,17 +452,27 @@ newmood lda #$0b                ; dark until the next picture begins
         lda haspal
         beq +
         jsr setpal
-+       lda mood
-        lsr
++       ldy #POOL - 1
+        lda mood
+        cmp #SPACE
+        bne +
+        ldy #POOL - 1 - 4       ; (the spheres' image is in the last pages)
+        lda #<SPACEREC
+        ldx #>SPACEREC
+        bne nm_rec
++       lsr
         ror
         ror                     ; * 64, carry clear
         and #$c0
+        ldx #>DAY
+nm_rec  sty poolend
         sta kp
+        stx kp + 1
         clc
         adc #MATS
         sta ks
-        lda #>DAY
-        sta kp + 1
+        txa
+        adc #0
         sta ks + 1
         inc cutting
         lda #4 * KINDS - 1
@@ -894,7 +913,11 @@ hl_row  lda #HALF - MIST
         lda row
         cmp #HILLS + 1
         bne hl_row
-        ldy #159                ; every column from its height down
+        lda mood                ; no hills between two waves
+        cmp #SPACE
+        bne +
+        jmp hl_done
++       ldy #159                ; every column from its height down
 hl_col  lda (hp),y              ; height, bit 7: the dark side
         asl
         tax                     ; 2 * height
@@ -1112,6 +1135,8 @@ oldmoods .binary "scene_old.bin"
         * = TABLES + KINDS * 4 * 128
         .include "objects.asm"
         .include "play.asm"
+        .include "gate.asm"
+gend
         .cerror * > SCREEN, "the game's code is too long"
         * = SCREEN
         .fill 360, 36
@@ -1120,7 +1145,14 @@ oldmoods .binary "scene_old.bin"
         * = CHARSET
         .binary "scene_hud.bin", 0, 69 * 8
         .include "title.asm"
-        .cerror * > SPAREP, "no room for the title"
+MATT    .binary "scene_mat.bin"         ; 8 * step of the fog + shade -> colour number
+        .cerror * > GATEIMG, "no room for the title"
+        * = GATEIMG
+        .binary "scene_gate.bin"
+BALL    .binary "scene_ball.bin"
+        .include "gate2.asm"
+gend2
+        .cerror * > SPAREP, "no room for the spheres"
         * = SPAREP
         .binary "scene_img.bin", 0, 4096
         * = SKYP + 256 * ROWS
