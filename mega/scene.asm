@@ -450,6 +450,8 @@ nextmood ldx mood
         sta mood
 newmood lda #$0b                ; dark until the next picture begins
         sta $d011
+        lda #$ff                ; (colour 10 has to be set again for a ball)
+        sta pcolour
         lda haspal
         beq +
         jsr setpal
@@ -1150,6 +1152,7 @@ MATT    .binary "scene_mat.bin"         ; 8 * step of the fog + shade -> colour 
         .cerror * > GATEIMG, "no room for the title"
         * = GATEIMG
         .binary "scene_gate.bin"
+        .fill 512, 0            ; its second image: gate2img
 BALL    .binary "scene_ball.bin"
         .include "gate2.asm"
         .include "howl.asm"
@@ -1157,6 +1160,8 @@ gend2
         .cerror * > SPAREP, "no room for the spheres"
         * = SPAREP
         .binary "scene_img.bin", 0, 4096
+        .include "prizes.asm"
+        .include "steer.asm"
         * = SKYP + 256 * ROWS
         .include "palette.asm"
         .cerror * > DAY - 1, "no room for the palettes"

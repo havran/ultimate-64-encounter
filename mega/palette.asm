@@ -27,7 +27,7 @@ setpal  lda UCIID
         iny
         dex
         bne -
-        lda #1
+sp_send lda #1
         sta UCI
         ldx #$30                ; wait while it works on it
         ldy #$10

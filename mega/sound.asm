@@ -7,6 +7,7 @@ S_HURT  = 4
 S_WAVE  = 5
 S_CLEAR = 6
 S_OVER  = 7
+S_PRIZE = 8
 
 ; start effect Y; keeps X
 sfx     stx sx_x + 1
@@ -108,8 +109,12 @@ wa_fast ldx wtime
         lda wa_more,x
         cmp #2
         bcc +
-        ldx wave
-        cpx #4
+        ldx wave                ; not so fast in the first waves
+        lda #1
+        cpx #3
+        bcc +
+        lda #2
+        cpx #6
         bcc +
         lda #3
 +       sta wa_n
@@ -140,12 +145,12 @@ vc_fh   .byte 0, 0, 0
 vc_sl   .byte 0, 0, 0
 vc_sh   .byte 0, 0, 0
 vc_wave .byte 0, 0, 0
-;             shot bounce bang foe hurt wave clear over
-sv_voice .byte 0, 0, 1, 2, 1, 2, 2, 2
-sv_wave .byte $21, $11, $81, $21, $81, $11, $11, $21
-sv_freq .byte $38, $48, $1c, $14, $0c, $10, $18, $18
-sv_low  .byte $00, $80, $a0, $c0, $e0, $60, $80, $c0      ; the pitch changes by this every tick
-sv_high .byte $fd, $02, $ff, $00, $ff, $00, $00, $ff
-sv_ad   .byte $07, $06, $0b, $08, $0a, $2a, $2a, $0b
-sv_sr   .byte $00, $00, $00, $00, $00, $00, $00, $80
-sv_time .byte 16, 14, 50, 18, 50, 50, 70, 90
+;             shot bounce bang foe hurt wave clear over prize
+sv_voice .byte 0, 0, 1, 2, 1, 2, 2, 2, 0
+sv_wave .byte $21, $11, $81, $21, $81, $11, $11, $21, $11
+sv_freq .byte $38, $48, $1c, $14, $0c, $10, $18, $18, $1c
+sv_low  .byte $00, $80, $a0, $c0, $e0, $60, $80, $c0, $00      ; the pitch changes by this every tick
+sv_high .byte $fd, $02, $ff, $00, $ff, $00, $00, $ff, $02
+sv_ad   .byte $07, $06, $0b, $08, $0a, $2a, $2a, $0b, $0a
+sv_sr   .byte $00, $00, $00, $00, $00, $00, $00, $80, $00
+sv_time .byte 16, 14, 50, 18, 50, 50, 70, 90, 28

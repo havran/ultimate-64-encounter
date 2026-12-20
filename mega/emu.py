@@ -164,12 +164,22 @@ def nearest(rgb, palette, cache={}):
     return cache[rgb, palette]
 
 
+def colours(mood, own):
+    """(palette, line tables) as they are now: colour 10 is that of the ball to collect."""
+    palette, tab, prize = list(g.rgb_of(g.looks(own)[mood])), bytearray(g.table(mood, own)), mem(labels()["pcolour"], 1)[0]
+    if prize < 3 and own:
+        palette[10] = g.PRIZES[prize]
+    elif prize < 3:
+        tab[g.DIRECT + 10::128] = bytes([g.OLDPRIZES[prize]]) * g.LINES
+    return tuple(palette), bytes(tab)
+
+
 def compare(path, state, mood, own, ntsc=0, drift=0, objects=((), "", False)):
     """Sample the middle of every pixel (the emulator scales the picture: 10/3 x 3.6, NTSC x 4) and count the
     wrong ones. The place is searched a few screen dots around the expected one."""
     shot = unpng(path)
-    palette = tuple(g.rgb_of(g.looks(own)[mood]))
-    want = [[palette[c] for c in r] for r in g.picture(state, g.table(mood, own), drift, *objects, space=mood == 4)]
+    palette, tab = colours(mood, own)
+    want = [[palette[c] for c in r] for r in g.picture(state, tab, drift, *objects, space=mood == 4)]
     sx, sy, top = 20 / 3, (4 if ntsc else 3.6), (188 if ntsc else 238)
 
     def wrong(ox, oy, step):

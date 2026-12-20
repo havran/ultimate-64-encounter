@@ -14,6 +14,7 @@ K_BURST = 5             ; explosions: the first, the later picture
 K_SMOKE = 6
 K_GATE  = 7             ; its OAGE: which of two images
 K_BALL  = 8             ; spheres between two waves; OAGE: 0 at the player's height, 1 above, 2 below
+K_PRIZE = 9             ; something to collect: prizes.asm
 VIEWH   = LINES
 TEXTY   = 24            ; first line of a message in the game
 GATEIMG = $5000         ; 2 * 512 bytes
@@ -309,13 +310,13 @@ pl_sh4  lda MUL_LO
         rts
 
 ; the kinds: half the width of a pillar there * these / 256, + a constant (SIZES in gen_scene.py)
-sz_w    .byte 16, 16, 84, 40, 64, 64, 56, 44
-sz_wa   .byte 1, 1, 0, 1, 0, 0, 0, 1
-sz_h    .byte 32, 32, 64, 50, 0, 0, 84, 84
-sz_ha   .byte 2, 2, 0, 1, 0, 0, 0, 2
-sz_m    .byte 64, 8, 20, 10, 20, 20, 0, 52      ; below the horizon, from the saucer on above it
-sz_img  .byte (>IMG), (>IMG) + 2, (>IMG) + 4, (>IMG2), (>IMG) + 8, (>IMG) + 12, >GATEIMG, BALLPG
-sz_rows .byte 1, 1, 0, 1, 0, 0, 1, 0          ; 16 rows
+sz_w    .byte 16, 16, 84, 40, 64, 64, 56, 44, 26
+sz_wa   .byte 1, 1, 0, 1, 0, 0, 0, 1, 1
+sz_h    .byte 32, 32, 64, 50, 0, 0, 84, 84, 48
+sz_ha   .byte 2, 2, 0, 1, 0, 0, 0, 2, 1
+sz_m    .byte 64, 8, 20, 10, 20, 20, 0, 52, 0   ; below the horizon, from the saucer on above it
+sz_img  .byte (>IMG), (>IMG) + 2, (>IMG) + 4, (>IMG2), (>IMG) + 8, (>IMG) + 12, >GATEIMG, BALLPG, (>GATEIMG) + 2
+sz_rows .byte 1, 1, 0, 1, 0, 0, 1, 0, 1          ; 16 rows
 
 ; number X of those on the screen; carry set: no time left
 draw_it ldy #0                  ; how many pillars are farther away

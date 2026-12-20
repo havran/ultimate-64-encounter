@@ -11,7 +11,8 @@ wtime   = $5a           ; seconds left
 whit    = $5e           ; not 0: the player was hit on the way
 
 ; the wave is over: a gate somewhere before the player
-togate  ldx #6
+togate  jsr gate2img
+        ldx #6
         lda #K_GATE
         sta OKIND,x
         jsr putgate
@@ -102,10 +103,7 @@ warp    lda gstate
         beq +
         jsr wa_clr
         jmp wa_objs
-+       lda joy                 ; he can only turn
-        ora #3
-        sta joy
-        jsr update_player
++       jsr flysteer            ; he can only turn
         jsr wa_fast             ; 16 units a tick, or several times that
         jsr wa_move
         dec gtimer

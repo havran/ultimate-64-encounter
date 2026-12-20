@@ -13,22 +13,27 @@ F1: another look.
 - **After GAME OVER**: two seconds later a score that is good enough asks for a name of 3 characters (up / down letter,
   left / right place, fire next) and is red in the table; otherwise fire plays again, and after 5 seconds the title comes.
   The table is in memory only: loading the program again brings back the first one.
-- **Waves**: wave n brings n + 2 saucers, at most 8; from wave 2 on two at a time. A wave shot down gives 500
+- **Waves**: wave n brings n + 2 saucers, at most 8; from wave 3 on two at a time. A wave shot down gives 500
   points. Then a gate opens; behind it and the flight the next wave waits, with a shield more and the next of the four looks.
 - **Gate** (`mega/gate.asm`, the idea is the user's): a ring of light some 1270 units ahead, yellow on the radar. It stands in a
   cell without a pillar; whoever goes too far from it finds it somewhere else.
 - **The flight** behind it takes 12 seconds through a dark space without pillars: the player only turns. It starts with 800 units
-  a second, goes up to 2400 (3200 from wave 4 on) and slows down at the end. Spheres come towards him, at most 16, half of them at his height; the others pass above and below. One that
+  a second, goes up to 1600 (2400 from wave 3, 3200 from wave 6 on) and slows down at the end. Spheres come towards him, at most 16, half of them at his height; the others pass above and below. One that
   hits costs a shield; no hit at all gives 1000 points. Later waves have faster spheres and more of them.
 - **Saucers** (100 points) come out of the mist, circle the player, keep off the pillars and shoot.
 - **Drones** (200 points) come from wave 2 on and head for the player; the HUD warns. A howl (`mega/howl.asm`, our own sound)
   tells how near it is: higher, brighter and faster, swelling on the way. It has the SID's third voice and the filter; other effects
   that want that voice then take the first or second.
-- **Speeds** (the user found the first ones too slow), as multiples of the player's 645 units a second: drones 1.4 to 1.85, saucers 0.8 to 1.3. For
-  comparison the remake's: missile 1.5, saucer 0.83, the fastest part between two worlds 5 (read as reference for timing only).
+- **Balls to collect** (`mega/prizes.asm`, the user's idea), one at a time, some 1270 units ahead, also on the radar in their colour: blue:
+  a shield (only for one who lacks some), violet: 1000 points, green: rapid fire for 10 seconds (twice as fast, six shots in the air instead of
+  three). The first comes 5 seconds after a wave has begun, the next 8 seconds after one is gone; each waits 16 seconds.
+- **Speeds** (tuned by the user's playing: the first version was too slow, the second too hard), in units a second: the player 967 forwards; drones 745 (wave 2)
+  to 1140, saucers 370 to 770, the enemies' shots 595, from wave 4 on 794, from wave 7 on 992. A saucer waits 1.8 to 2.5 seconds between two shots in wave 1, later down to 0.7.
+  The player turns 36 of 256 steps a second for the first 6 ticks, to aim, then 72 (`mega/steer.asm`). For
+  comparison the remake's as multiples of its player's speed: missile 1.5, saucer 0.83, the fastest part between two worlds 5 (read as reference for timing only).
 - **Shots** bounce off pillars, the player's and the enemy's; a hit after a bounce counts double.
 - 5 shields; after a hit the player is safe for 60 ticks and the border flashes.
-- **Radar**: what is round the player, ahead is up. Yellow: saucers, white: their shots, red: the drone.
+- **Radar**: what is round the player, ahead is up. Yellow: saucers, white: their shots, red: the drone, blue, violet, green: a ball.
 - Everything counts in ticks, 50 a second on PAL and NTSC. All numbers are first guesses, to be tuned by playing.
 
 ## How it works
@@ -62,7 +67,8 @@ F1: another look.
   to the Ultimate's command interface (control target 4, `$52` SET_PALETTE) while the screen is black between
   two moods. It changes only the running picture; after a C64 reset the normal colours are back (tried).
   All moods use the numbers alike: black, white, yellow and red (the same in all of them, for objects, text and HUD),
-  3 of the sky, mist, haze, ground, hills, 5 of the pillars. If "Command Interface" is off or does not know the command, the moods for the normal palette are used.
+  3 of the sky (two of them also for the hills), mist, haze, ground, 5 of the pillars. Colour 10 belongs to
+  the ball to collect: it is sent alone (`$53` SET_PALETTE_COLOR) when one comes; with the normal palette its place in the line tables changes. If "Command Interface" is off or does not know the command, the moods for the normal palette are used.
   Not tried: an Ultimate with its own default palette in the second case.
 - **The sky** has three plain colours; between two of them lines alternate, like in the mist.
 - **Mist** lies on the horizon and hides where the pillars end: 6 plain lines above it and 16 below, where mist, a
@@ -84,9 +90,8 @@ F1: another look.
   page of the 160 `ldy` is patched between the lines.
 - The next picture is built after the last line of the one shown, in a single buffer.
 - **Walking** uses the game's own files unchanged (`src/world.asm`, `src/collide.asm`, `src/math.asm` and the
-  tables), 50 steps a second on PAL and NTSC (there five in six frames), but two steps
-  of the player each time, each with its collisions: twice the normal game's speed (the user's wish); turning is
-  as before. The projection (`mega/field.asm`) is new:
+  tables), 50 steps a second on PAL and NTSC (there five in six frames), but three steps
+  of the player each time, each with its collisions: three times the normal game's speed (the user's wish). The projection (`mega/field.asm`) is new:
   the same numbers as `tools/view_ref.py`, but plain code, no caches and no 24 KB of tables.
 - **View**: 9 cells (depth 2304 units); 10 pillars in view on average, at most 21. In the last cell (0.4 s of
   walking) a pillar is lower the farther it is, so a new one rises out of the mist instead of popping up (the user
@@ -106,13 +111,13 @@ F1: another look.
 | `$0300-$03bf` | colours of the objects' images, places of the radar's sprites |
 | `$0801-$1fff` | code (the line alone 1560 bytes, its patching 480), sound |
 | `$2000-$2dff` | the 28 line tables (made at every cut); before that the start screen |
-| `$2e00-$43ec` | objects, the game's rules, gate and flight, HUD |
+| `$2e00-$43ae` | objects, the game's rules, gate and flight, HUD |
 | `$4400-$47ff` | text screen, 3 sprites |
 | `$4800-$4a27` | its characters |
 | `$4a28-$4f78` | title, table of the best scores, entering a name, distance and shade -> colour |
-| `$5000-$554a` | gate, sphere, the rest of the flight's code |
+| `$5000-$55ee` | gate (its second image, or the ball to collect, is made when needed), sphere, the rest of the flight's code, howl |
 | `$5600-$67ff` | 18 patterns; before that the objects' images |
-| `$6800-$7dff` | patterns of the 22 lines with clouds, sun, stars |
+| `$6800-$7dff` | patterns of the 22 lines with clouds, sun, stars; in the last 96 bytes of the first 11 pages the balls' code (11 more such pieces are free) |
 | `$7e00-$7fff` | the palettes and the code that sends them; `$7fff` is 0 for the VIC |
 | `$8000-$80ff` | four moods |
 | `$8100-$89e5` | hills, clouds, sun, stars; the look of the space between two waves |
@@ -195,6 +200,14 @@ ue2emu 0.8.0, firmware 3.15a:
   2 seconds; silent in the pause (RMS 0), it ends with the drone and with the game. Waves 2, 5, 8 on PAL and 3, 8 on NTSC, 10 seconds each with 8 saucers to come, and
   the flight at the speed of wave 8 (NTSC): no late picture, at most 108 lines of 190 (PAL) and 104 of 141 (NTSC). 0 wrong pixels in 6 NTSC screenshots. Flying without
   steering in wave 1: 3 hits in 7 seconds.
+- **Balls to collect**: 0 wrong pixels in 15 PAL and 4 NTSC screenshots; in 9 of the PAL ones a ball is in plain view (each kind, all four looks, with and without
+  the command interface), in the NTSC ones it was behind a pillar. Each kind collected: shield, points, rapid fire all came. They come by
+  themselves, go after their time, keep their colour through F1; the gate after them is right. Waves 2 and 8 with rapid fire and 8 saucers to come: no late picture (105
+  lines of 190 on PAL, 102 of 141 on NTSC).
+- **Easier again, the player more agile** (the user: "difficulty is too high, slow rotation and speed, enemies fire too fast"): walking 967 units a second, a turn of 97
+  degrees in a second, shots at 595 / 794 / 992 in waves 1-3 / 4-6 / 7 on. A simple script that does not dodge lost 3 shields in wave 1 within 12 seconds before and none now, and cleared
+  the wave. Waves 1, 3, 8 on PAL, 3, 8 on NTSC: no late picture. 0 wrong pixels in 4 NTSC screenshots, 3 of them with a ball in view.
+- Real Ultimate (PAL): the versions with the balls and with the new speeds start, title without a late picture (at most 108 and 105 lines).
 - Not checked: how it sounds to a person, how hard the game is for a person, gate and flight on the real Ultimate.
 - Not checked: 48 MHz (c64hover could not keep up there).
 

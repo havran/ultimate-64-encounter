@@ -47,7 +47,7 @@ R_SHOT  = 42            ; a shot touches a pillar
 R_SAUCER = 74           ; a saucer keeps away that far
 R_HIT   = 60            ; a shot hits a saucer
 R_HITD  = 44            ; ... a drone
-R_ME    = 46            ; a shot hits the player
+R_ME    = 40            ; a shot hits the player
 R_RAM   = 88            ; a saucer, a drone touches the player
 FARAWAY = 200           ; * 16 units: a saucer this far away comes back somewhere else
 
@@ -83,11 +83,7 @@ pl_alive
         cmp #G_WARP
         beq pl_world
         jsr trigger
-        jsr update_player       ; twice the normal game's speed: two steps, each with its collisions,
-        lda joy                 ; but the turn only once
-        ora #$0c
-        sta joy
-        jsr update_player
+        jsr walk
 pl_world
         lda joy
         and #16
@@ -126,6 +122,7 @@ pw_next ldx si
         inx
         cpx #SLOTS
         bne pw_foe
+        jsr prizes
         jsr director
         lda gstate
         cmp #G_TITLE
@@ -173,8 +170,9 @@ newwave lda wave                ; a look for each wave
 +       sta foes
         lda #0
         sta spawnt
-        lda #75
+        lda #100
         sta dronet
+        jsr pz_wave
         lda #1
         sta dirty
         lda #100
@@ -312,8 +310,8 @@ di_play lda foes
         cpy foes
         bcs di_dron
         ldx #6
-        lda wave                ; two at a time from the second wave on
-        cmp #2
+        lda wave                ; two at a time from the third wave on
+        cmp #3
         bcc +
         lda OKIND + 6
         beq di_new
@@ -334,7 +332,7 @@ di_new  lda #K_SAUCER
         lda rnd
         and #1
         sta OMISC,x
-        lda #45
+        lda #65
         sta OTMR,x
         lda #50
         sta spawnt
@@ -456,17 +454,17 @@ destroy lda #K_BURST
         cpx #8
         beq de_dron
         dec foes
-        lda #30
+        lda #40
         sta spawnt
         inc dirty
 de_bang ldy #S_BANG
         jmp sfx
-de_dron jsr grade               ; the next one comes after 8 seconds, later sooner
+de_dron jsr grade               ; the next one comes after 11 seconds, later sooner
         asl
         asl
         eor #$ff
         clc
-        adc #100
+        adc #140
         cmp #70
         bcs +
         lda #70
@@ -498,14 +496,8 @@ tr_x    rts
         beq +
         dec rept
         rts
-+       ldx #2
--       lda OKIND,x
-        beq +
-        dex
-        bpl -
-        rts
-+       lda #12
-        sta rept
++       jsr freeshot
+        bcs tr_x
         lda #K_SHOT
         sta OKIND,x
         lda #52
@@ -606,22 +598,6 @@ aim     lda OHD,x
         lda vl
         sta OVZL,x
         rts
-faster  cpx #3                  ; the enemies' shots: half as fast again from the second wave on
-        bcc fa_x
-        ldy wave
-        cpy #2
-        bcc fa_x
-        cmp #$80
-        ror
-        sta ar
-        lda vl
-        ror
-        clc
-        adc vl
-        sta vl
-        lda ar
-        adc vl + 1
-fa_x    rts
 
 ; object X goes on by its step
 onstep  ldy #0
@@ -660,7 +636,7 @@ shot    dec OTMR,x
         lda #0
         sta OKIND,x
         rts
-+       cpx #3
++       jsr hisshot
         bcs sh_foe
         jsr sh_one
         jsr sh_one
@@ -1041,12 +1017,12 @@ sa_turn clc
         adc ang
         ldy #3
         jsr turn
-        lda wave                ; speed: 0.8 of the player's, later 1.3
+        lda wave                ; speed: 0.4 of the player's, later 0.8
         asl
-        adc #18
-        cmp #34
+        adc #13
+        cmp #31
         bcc +
-        lda #34
+        lda #31
 +       jsr fly
         jsr avoid
         lda #R_RAM
@@ -1073,11 +1049,11 @@ sa_turn clc
         asl
         eor #$ff
         sec
-        adc #66
+        adc #100
         bcc +
-        cmp #22
+        cmp #36
         bcs ++
-+       lda #22
++       lda #36
 +       clc
         adc aq
         sta OTMR,x
@@ -1208,14 +1184,14 @@ drone   lda tick
         jsr angle
         jsr howl
         lda ang
-        ldy #4
+        ldy #3
         jsr turn
-        lda wave                ; 1.4 times as fast as the player, later 1.8
+        lda wave                ; 0.8 of the player's speed, later 1.2
         asl
-        adc #32
-        cmp #48
+        adc #26
+        cmp #46
         bcc +
-        lda #48
+        lda #46
 +       jsr fly
         lda #R_RAM / 2 + 10
         sta rad
@@ -1240,7 +1216,6 @@ BLIPY   = HUDTOP + 12 - 2 - 1
 hudtext .text " SCORE                    SHIELD        "
         .text " BEST                     ENEMY         "
         .text " WAVE                                   "
-warning .text "WARNING  DRONE"
         .enc "none"
 hudcol  .fill 7, 14                     ; colours of the 40 columns
         .fill 8, 1
@@ -1291,7 +1266,7 @@ hud_game
         bpl -
         rts
 
-hud_init ldx #7                         ; sprites: 0-2 shots, 3, 4 saucers, 5 the drone
+hud_init ldx #7                         ; sprites: 0-2 shots, 3, 4 saucers, 5 the drone, 6 a ball to collect
 -       lda sp_shape,x
         sta SCREEN + $3f8,x
         lda sp_col,x
@@ -1422,25 +1397,9 @@ ra_one  stx si
         jsr ra_put
 ra_next ldx si
         inx
-        cpx #SLOTS
+        cpx #PRIZE + 1
         bne ra_one
-        ldy #13                 ; a drone is here: say so
-        lda OKIND + 8
-        cmp #K_DRONE
-        bne ra_calm
-        lda tick
-        and #16
-        bne ra_calm
--       lda warning,y
-        sta HUD + 80 + 26,y
-        dey
-        bpl -
-        rts
-ra_calm lda #36
--       sta HUD + 80 + 26,y
-        dey
-        bpl -
-        rts
+        jmp hints
 
 ; A = (cdz * X - cdx * A) / 256
 ra_turn sta MUL_B
@@ -1531,7 +1490,7 @@ ra_at   lda si
         ora spon
         sta spon
         rts
-ra_bit  .byte 1, 2, 4, 8, 16, 32
+ra_bit  .byte 1, 2, 4, 8, 16, 32, 64
 RIM     .binary "scene_rim.bin"
 RIMS    = * - RIM
 gameend

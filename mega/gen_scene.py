@@ -54,17 +54,17 @@ BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
 # Four moods with a palette of their own. Black (the border), WHITE, YELLOW and RED are the same in all of them, for
 # text, radar, shots and warnings. The others: 2 sky (middle), 4, 5 sky (top, low), 6 mist, 7 haze, 8 ground,
-# 10 hills, 11..15 a pillar's shades. One side of the hills shares a colour with the sky.
+# 10 the ball to collect (PRIZES; the palettes have any colour there), 11..15 a pillar's shades. The hills share two colours with the sky.
 WHITE, YELLOW, RED = 1, 3, 9
 FIXED = {0: "000000", WHITE: "ffffff", YELLOW: "ffe468", RED: "f03c30"}
 OWN = [
-    dict(name="day", stars=0, clouds=(1, 6), hills=(2, 10), sun=3, colours="000000 ffffff 7098d0 ffe468 4a80d4 8cb6ec cfe2f0 a6cf98"
+    dict(name="day", stars=0, clouds=(1, 6), hills=(2, 4), sun=3, colours="000000 ffffff 7098d0 ffe468 4a80d4 8cb6ec cfe2f0 a6cf98"
          " 5fa64c f03c30 5f769c 35323f 5f5d6c 8c8c9a b5bac6 efe8da"),
-    dict(name="sunset", stars=0, clouds=(6, 4), hills=(4, 10), sun=3, colours="000000 ffffff a8566e ffe468 84487c cc6660 f4b078 a4644e"
+    dict(name="sunset", stars=0, clouds=(6, 4), hills=(2, 4), sun=3, colours="000000 ffffff a8566e ffe468 84487c cc6660 f4b078 a4644e"
          " 54382e f03c30 643862 2c1a26 66303e 96524a cc8058 ffdca8"),
-    dict(name="night", stars=1, clouds=(6, 7), hills=(10, 4), sun=1, colours="000000 ffffff 121a42 ffe468 0a1030 1a2454 3c4c82 1e2a50"
+    dict(name="night", stars=1, clouds=(6, 7), hills=(2, 4), sun=1, colours="000000 ffffff 121a42 ffe468 0a1030 1a2454 3c4c82 1e2a50"
          " 101828 f03c30 161f42 34344a 585a70 7c8096 a6acc2 dce0ec"),
-    dict(name="dawn", stars=0, clouds=(1, 5), hills=(2, 10), sun=3, colours="000000 ffffff b49cb8 ffe468 6ca4c8 eebcae f4d6c8 b8c8a4"
+    dict(name="dawn", stars=0, clouds=(1, 5), hills=(2, 4), sun=3, colours="000000 ffffff b49cb8 ffe468 6ca4c8 eebcae f4d6c8 b8c8a4"
          " 7ea482 f03c30 846c9c 3a3a4e 64687c 9298a4 c4c2c4 fffaf0"),
 ]
 # The space between two waves: no pillars, no hills; 10 is a planet, 11..15 are the spheres.
@@ -380,11 +380,13 @@ def patterns(dl):
 # ------------------------------------------------------------ objects: shots, enemies, explosions
 POOL = MAXP + 22                          # pages for patterns: those the pillars leave are for lines with objects
 COLS = 31                                 # an image: 32 or 16 rows of 31 colour numbers and a 0; 0 = nothing there
-SHOT, FOESHOT, SAUCER, DRONE, BURST, SMOKE, GATE, BALL, GATE2 = range(9)
+SHOT, FOESHOT, SAUCER, DRONE, BURST, SMOKE, GATE, BALL, PRIZE, GATE2 = range(10)
 # half the width of a pillar at the same place (at most 192 eighths of a pixel) * these / 256, + a constant:
 # width, height, how far the middle is below the horizon; then the image's rows
 SIZES = [(16, 1, 32, 2, 64, 16), (16, 1, 32, 2, 8, 16), (84, 0, 64, 0, -20, 32), (40, 1, 50, 1, -10, 16),
-         (64, 0, 0, 0, -20, 32), (64, 0, 0, 0, -20, 32), (56, 0, 84, 0, 0, 16), (44, 1, 84, 2, 0, 32)]
+         (64, 0, 0, 0, -20, 32), (64, 0, 0, 0, -20, 32), (56, 0, 84, 0, 0, 16), (44, 1, 84, 2, 0, 32), (26, 1, 48, 1, 0, 16)]
+PRIZES = [(0x30, 0x50, 0xff), (0xe8, 0x50, 0xf0), (0x28, 0xe0, 0x58)]     # colour 10: a shield, points, rapid fire
+OLDPRIZES = [6, 4, 13]                    # ... in the normal palette
 MAXW, MAXH, MAXBURST = 63, 63, 38
 
 
@@ -454,7 +456,7 @@ def make_images():
     image(smoke, 32)
     sparks = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(.05, .6)) for _ in range(26)]
 
-    def gate(frame):                       # a ring of light round a dark hole with sparks
+    def gate():                            # a ring of light round a dark hole with sparks
         def f(x, y):
             r = math.hypot(x, y)
             if r > 1:
@@ -462,8 +464,8 @@ def make_images():
             if r > .9:
                 return RED
             if r > .68:
-                return (YELLOW, WHITE)[int(math.atan2(y, x) / math.pi * 8 + 8 + frame) & 1]
-            return WHITE if any(math.hypot(x - q * math.cos(a), y - q * math.sin(a)) < .05 for a, q in sparks[frame::2]) else 0
+                return (YELLOW, WHITE)[int(math.atan2(y, x) / math.pi * 8 + 8) & 1]
+            return WHITE if any(math.hypot(x - q * math.cos(a), y - q * math.sin(a)) < .05 for a, q in sparks[::2]) else 0
         return f
 
     def ball(x, y):
@@ -474,9 +476,19 @@ def make_images():
             return WHITE
         light = .5 * x - .6 * y + .62 * math.sqrt(1 - r * r)
         return 11 + max(0, min(4, int(2.4 + 2.7 * light)))
-    image(gate(0), 16)
+    image(gate(), 16)
     image(ball, 32)
-    image(gate(1), 16)
+
+    def prize(x, y):                       # shining from the upper right, dark at the lower left
+        r = math.hypot(x, y)
+        if r > 1:
+            return None
+        if math.hypot(x - .3, (y + .36) * 1.1) < .27:
+            return WHITE
+        return 0 if math.hypot(x - .2, y + .2) > .98 else 10
+    image(prize, 16)
+    other = {WHITE: YELLOW, YELLOW: WHITE}  # the gate's second image
+    res.append([[other.get(c, c) for c in row] for row in res[GATE]])
     return [[[DIRECT + c if c is not None else 0 for c in row] for row in im] for im in res]
 
 
@@ -735,7 +747,7 @@ def main(argv):
     put["scene_font.bin"] = bytes(FONT[c][r] for r in range(7) for c in CHARS)
     put["scene_hud.bin"] = make_hud()
     put["scene_mat.bin"] = bytes(material(n, i) if i < SHADES else 0 for n in range(FINE) for i in range(8))
-    put["scene_gate.bin"] = bytes(c for im in (GATE, GATE2) for row in IMAGES[im] for c in row)
+    put["scene_gate.bin"] = bytes(c for row in IMAGES[GATE] for c in row)
     runs = []                              # the sphere: runs of at most 32 pixels
     for c in (c for row in IMAGES[BALL] for c in row):
         k = (0, *range(DIRECT + 11, DIRECT + 16), DIRECT + WHITE).index(c)
@@ -743,6 +755,14 @@ def main(argv):
             runs[-1][1] += 1
         else:
             runs.append([k, 1])
+    few = []                               # the ball to collect: the same with at most 64
+    for c in (c for row in IMAGES[PRIZE] for c in row):
+        k = (0, DIRECT, DIRECT + 10, DIRECT + WHITE).index(c)
+        if few and few[-1][0] == k and few[-1][1] < 64:
+            few[-1][1] += 1
+        else:
+            few.append([k, 1])
+    put["scene_prize.bin"] = bytes(k << 6 | n - 1 for k, n in few)
     put["scene_ball.bin"] = bytes(k << 5 | n - 1 for k, n in runs)
     put["scene_logo.bin"] = bytes(int("".join(map(str, r[i:i + 8])), 2) for r in LOGO for i in range(0, 64, 8)) + bytes(DIRECT + c for c in LOGOCOL)
     put["scene_rim.bin"] = bytes(radar_half(dy + 1) - 2 for dy in range(RADARY - 1))
