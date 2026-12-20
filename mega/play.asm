@@ -7,6 +7,8 @@ G_PLAY  = 0
 G_INTRO = 1             ; "WAVE n"
 G_CLEAR = 2             ; the wave is over
 G_OVER  = 3
+G_NAME  = 4             ; the name for the table: title.asm
+G_TITLE = 5
 gtimer  = $48           ; ticks left of that
 shields = $49
 wave    = $4a           ; 1..99
@@ -63,18 +65,16 @@ play    jsr noises
 +       stx $d020
         lda gstate
         cmp #G_OVER
-        bne pl_alive
-        lda gtimer              ; fire starts again, after a moment
-        beq +
-        dec gtimer
+        bcc pl_alive
+        bne +
+        jsr over
         jmp pl_world
-+       lda joy
-        and #16
-        bne pl_world
-        lda oldfire
-        beq pl_world
-        sta rept
-        jmp newgame
++       cmp #G_TITLE
+        beq +
+        jsr naming
+        jmp pl_world
++       jsr title
+        jmp pl_world
 pl_alive
         jsr trigger
         jsr update_player       ; twice the normal game's speed: two steps, each with its collisions,
@@ -112,6 +112,9 @@ pw_next ldx si
         cpx #SLOTS
         bne pw_foe
         jsr director
+        lda gstate
+        cmp #G_TITLE
+        beq +
         jsr radar
         lda dirty
         beq +
@@ -130,6 +133,13 @@ newgame ldx #SLOTS - 1
         dex
         bpl -
         jsr world_init
+        jsr hud_game
+        lda bs1                 ; the score to beat
+        sta best + 1
+        lda bs2
+        sta best + 2
+        lda #$ff
+        sta myrank
         lda #MAXSHIELD
         sta shields
         lda #1
@@ -159,6 +169,11 @@ newwave lda wave                ; a look for each wave
         jsr sfx
         lda #G_INTRO
 setstate sta gstate
+        ldx #TEXTY              ; where its message is
+        cmp #G_TITLE
+        bne +
+        ldx #TITLETOP
++       stx msgtop
 ; the message that belongs to the state
 say     ldx #M_NONE - msgs
         lda stopped
@@ -175,10 +190,13 @@ sy_put  ldy #0
         inx
         iny
         bne -
-+       lda gstate
-        cmp #G_INTRO
++       lda stopped
         bne sy_x
-        lda stopped
+        lda gstate
+        cmp #G_NAME
+        bne +
+        jmp sy_name
++       cmp #G_INTRO
         bne sy_x
         lda wave                ; its number
         ldx #$ff
@@ -209,15 +227,17 @@ M_PAUSE .text "PAUSED", $ff
 M_INTRO .text "WAVE ", $ff
 M_CLEAR .text "WAVE CLEAR", $ff
 M_OVER  .text "GAME OVER", $ff
+M_NAME  .text "YOUR NAME  ", $ff
+M_TITLE .text "ULTIMATE 64", $ff
         .enc "none"
-sy_msg  .byte M_NONE - msgs, M_INTRO - msgs, M_CLEAR - msgs, M_OVER - msgs
+sy_msg  .byte M_NONE - msgs, M_INTRO - msgs, M_CLEAR - msgs, M_OVER - msgs, M_NAME - msgs, M_TITLE - msgs
 
 ; what comes next: the end of a message, the next saucer or drone, the end of the wave
 director
         lda gstate
         beq di_play
         cmp #G_OVER
-        beq di_x
+        bcs di_x
         dec gtimer
         bne di_x
         cmp #G_INTRO
@@ -370,7 +390,7 @@ hurt    lda flash
         bne hu_x
         lda gstate
         cmp #G_OVER
-        beq hu_x
+        bcs hu_x
         lda #60
         sta flash
         inc dirty
@@ -380,16 +400,7 @@ hurt    lda flash
         bne hu_x
         ldy #S_OVER
         jsr sfx
-        lda best + 1
-        cmp score + 1
-        lda best + 2
-        sbc score + 2
-        bcs +
-        lda score + 1
-        sta best + 1
-        lda score + 2
-        sta best + 2
-+       lda #60
+        lda #250                ; five seconds, see over
         sta gtimer
         lda #G_OVER
         jmp setstate
@@ -1213,10 +1224,12 @@ hudcol  .fill 7, 14                     ; colours of the 40 columns
         .fill 7, 14
         .fill 8, 9
 
-hud_init
+hud_game
         ldx #119
 -       lda hudtext,x
         sta HUD,x
+        lda #36
+        sta HUD + 120,x
         dex
         bpl -
         ldx #RADCOL + 9
@@ -1252,7 +1265,9 @@ hud_init
         sta HCOL + 80 + 26,x
         dex
         bpl -
-        ldx #7                          ; sprites: 0-2 shots, 3, 4 saucers, 5 the drone
+        rts
+
+hud_init ldx #7                         ; sprites: 0-2 shots, 3, 4 saucers, 5 the drone
 -       lda sp_shape,x
         sta SCREEN + $3f8,x
         lda sp_col,x

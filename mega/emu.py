@@ -81,13 +81,13 @@ def counters():
 
 
 def objects():
-    """(objects as place() of gen_scene.py wants them, the message) from the C64's memory."""
+    """(objects as place() of gen_scene.py wants them, the message, is it the title?) from the C64's memory."""
     at, n = labels(), 9
     o = mem(at["OKIND"], 8 * n)
     things = [(o[i] - 1, o[n + i], o[3 * n + i] + 256 * o[4 * n + i], o[6 * n + i] + 256 * o[7 * n + i]) if o[i] else None for i in range(n)]
     length = mem(at["textlen"], 1)[0]
     text = "".join(g.CHARS[c] for c in mem(at["TEXTBUF"], length)) if length else ""
-    return things, text
+    return things, text, mem(at["gstate"], 1)[0] == 5
 
 
 def lists(count):
@@ -163,7 +163,7 @@ def nearest(rgb, palette, cache={}):
     return cache[rgb, palette]
 
 
-def compare(path, state, mood, own, ntsc=0, drift=0, objects=((), "")):
+def compare(path, state, mood, own, ntsc=0, drift=0, objects=((), "", False)):
     """Sample the middle of every pixel (the emulator scales the picture: 10/3 x 3.6, NTSC x 4) and count the
     wrong ones. The place is searched a few screen dots around the expected one."""
     shot = unpng(path)
@@ -184,20 +184,26 @@ def main(argv):
         for item in (("U64 Specific Settings", "Turbo Control", "U64 Turbo Registers"),
                      ("C64 and Cartridge Settings", "Command Interface", "Disabled" if "old" in argv else "Enabled")):
             rest("PUT", "/v1/configs/%s/%s?value=%s" % tuple(map(urllib.parse.quote, item)))
-        argv = [a for a in argv if a != "old"]
-        prg = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(HERE), "build", "scene.prg")
+        files = [a for a in argv[1:] if a not in ("old", "title")]
+        prg = files[0] if files else os.path.join(os.path.dirname(HERE), "build", "scene.prg")
         rest("POST", "/v1/runners:run_prg", open(prg, "rb").read())
-        for k in range(60):                 # the start screen: SPACE, once the turbo is on
-            control("wait 200", "key space 60")
+        for k in range(60):                 # the start screen, until the turbo is on
+            control("wait 200")
             if 0 < counters()["frames"] < 1000:  # (more: BASIC's own bytes there)
                 break
+        if "title" not in argv:
+            control("wait 300", "key space 60")
         print("started" if k < 59 else "did not start", os.path.basename(prg))
     elif argv[0] == "shot":
         control("png " + os.path.abspath(argv[1]).replace("\\", "/"))
         print(counters())
     elif argv[0] == "check":
         if not counters()["stopped"]:
-            control("key space 80")
+            at = labels()
+            if mem(at["gstate"], 1)[0] == 5:    # the title: SPACE would start the game
+                control("monitor wr ram %04x 01" % at["stopped"])
+            else:
+                control("key space 80")
         control("wait 200", "png " + os.path.abspath(argv[1]).replace("\\", "/"))
         c = counters()
         print(c)

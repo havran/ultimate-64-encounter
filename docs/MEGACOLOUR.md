@@ -7,7 +7,12 @@ Only for the C64 Ultimate / Ultimate 64 Elite-II at 64 MHz.
 
 ## The game (`mega/play.asm`, `mega/sound.asm`)
 Joystick in port 2: up / down walk, left / right turn, fire shoots (held: again every 12 ticks). SPACE: pause.
-F1: another look. After GAME OVER fire starts again.
+F1: another look.
+- **Title** (`mega/title.asm`): big letters over the landscape, which turns slowly and changes its look every 16 seconds,
+  a saucer, the five best scores. Fire or SPACE starts.
+- **After GAME OVER**: two seconds later a score that is good enough asks for a name of 3 characters (up / down letter,
+  left / right place, fire next) and is red in the table; otherwise fire plays again, and after 5 seconds the title comes.
+  The table is in memory only: loading the program again brings back the first one.
 - **Waves**: wave n brings n + 2 saucers, at most 8; from wave 3 on two at a time. A wave shot down gives 500
   points and a shield, and the next one has the next of the four looks.
 - **Saucers** (100 points) come out of the mist, circle the player, keep off the pillars and shoot.
@@ -20,7 +25,8 @@ F1: another look. After GAME OVER fire starts again.
 ## How it works
 - **Start screen** (`mega/lead.asm`): the Ultimate turns the turbo on only 2-4 seconds after a program starts (seen
   by the user), and the picture is garbage until then. So there is ordinary text first, with the measured speed.
-  64 MHz must be there 25 times in a row; then it waits for fire or SPACE (the user's choice).
+  64 MHz must be there 25 times in a row; then the title comes, which waits for fire or SPACE (the user's choice
+  was that the game waits; before there was a title, this screen did).
   Without 64 MHz it says after some 8 seconds what to set, and goes on when it is set.
 - The CPU writes the background colour (`$d021`) for every pixel in step with the raster beam. The lock to the raster and the rule "8 hires pixels are 63 cycles"
   come from c64hover (`mega/hires.asm`, our own, MIT).
@@ -31,6 +37,7 @@ F1: another look. After GAME OVER fire starts again.
 - **Objects** (`mega/objects.asm`): images of 31 x 32 or 31 x 16 pixels, scaled line by line into the patterns, the
   farthest first; nearer pillars cover them. A line that shows one gets a pattern of its own (74 in all). Drawing stops
   at raster line 60, so with very many of them the last lines of one could be missing, but the picture is in time.
+- The title's letters are squares of 2 pixels x 4 lines with a shadow, drawn before the objects.
 - Messages are letters of 4 x 7 pixels, twice as high, with a black shadow.
 - **No picture is stored.** Plain lines are the same until a pillar begins or gets wider, so a picture has some
   15 *patterns* (160 colour numbers, one page), at most 35 at 110,000 random places (Python). A list of
@@ -87,9 +94,10 @@ F1: another look. After GAME OVER fire starts again.
 | `$0300-$03bf` | colours of the objects' images, places of the radar's sprites |
 | `$0801-$1fff` | code (the line alone 1560 bytes, its patching 480), sound |
 | `$2000-$2dff` | the 28 line tables (made at every cut); before that the start screen |
-| `$2e00-$417c` | objects, the game's rules, HUD |
+| `$2e00-$41b1` | objects, the game's rules, HUD |
 | `$4400-$47ff` | text screen, 3 sprites |
 | `$4800-$4a27` | its characters |
+| `$4a28-$4ecb` | title, table of the best scores, entering a name |
 | `$5000-$67ff` | 24 patterns; before that the objects' images |
 | `$6800-$7dff` | patterns of the 22 lines with clouds, sun, stars |
 | `$7e00-$7fff` | the palettes and the code that sends them; `$7fff` is 0 for the VIC |
@@ -159,7 +167,12 @@ ue2emu 0.8.0, firmware 3.15a:
   101 on NTSC (of 141). 0 wrong pixels of 19 520 in 5 PAL and 4 NTSC screenshots.
 - 28 bounces: the angle is right within 13 degrees (places taken only now and then, so part of it is the measuring);
   saucers never closer than 74 units to a pillar's middle.
-- Not checked: the sound (nobody has heard it yet), the game on the real Ultimate, how hard it is for a person.
+- Real Ultimate (PAL): the game runs; the enemies "look good" (the user).
+- **Title**: all around in steps of 6 headings no late picture: the next one is ready at most 68 lines after the view ends
+  on PAL (108 once, when it starts; of 190) and 110 on NTSC (of 141). 0 wrong pixels in 4 PAL and 4 NTSC screenshots (the four looks; once without
+  the command interface). Tried: fire and SPACE start; game over by a real hit; name entered, places moved down; a low
+  score: fire plays again, or the title comes by itself; start with the turbo off and switched on later.
+- Not checked: the sound, how hard the game is for a person, the title on the real Ultimate.
 - Not checked: 48 MHz (c64hover could not keep up there).
 
 ## Commands
@@ -173,7 +186,7 @@ python -I mega/emu.py load [old] | shot OUT.png | check OUT.png     (own ue2emu,
 
 ## Open
 - Tuning by playing: speeds, how often they shoot, number of enemies. Later: a gate between the waves, more kinds of
-  enemies, a title and a table of best scores.
+  enemies, the table of best scores kept on a disk.
 - A pillar's dark side is black by day, like the border around the picture: very near ones look cut out there.
 - 320 pixels: no time for a table per pixel; would need stored lines in final colours.
 - The whole screen at the sides and above (more lines).

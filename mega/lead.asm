@@ -1,5 +1,5 @@
 ; The screen before the game: ordinary text, so it is steady at any speed, until 64 MHz is really there
-; and fire (port 2) or SPACE is pressed.
+; (then the title of title.asm comes, which waits for fire).
 ; The Ultimate turns the turbo on only some seconds after a program starts; the picture of scene.asm
 ; would be garbage until then. The loop that is timed with a CIA comes from our own c64hover
 ; (mega/start.asm, MIT).
@@ -90,43 +90,17 @@ ld_loop jsr ld_line             ; below the text: no bad lines while measuring
         sbc #>800
         bcs ld_slow
         lda ld_good
-        cmp #STEADY
-        bcs +
         inc ld_good
-        cmp #STEADY - 1
+        cmp #STEADY
         bne ld_loop
-        .for t in ld_on, ld_none1, ld_none2
-        ldx #t - ld_texts
-        jsr ld_print
-        .next
-+       lda $dc00               ; fire
-        and #16
-        beq ld_done
-        lda #$7f                ; SPACE
-        sta $dc00
-        ldx #0                  ; (time for the keyboard's lines)
--       dex
-        bne -
-        lda $dc01
-        ldx #$ff
-        stx $dc00
-        and #16
-        beq ld_done
-        jmp ld_loop
-ld_done jsr ld_line
+        jsr ld_line
         lda #$0b                ; dark until the first picture is ready
         sta $d011
         rts
 
-ld_slow lda ld_good             ; gone again?
-        cmp #STEADY
-        lda #0
+ld_slow lda #0
         sta ld_good
-        bcc +
-        sta ld_bad
-        ldx #ld_wait - ld_texts
-        jsr ld_print
-+       lda ld_bad
+        lda ld_bad
         cmp #PATIENT
         beq ld_next
         inc ld_bad
@@ -230,12 +204,9 @@ ld_title #ldtext 11, 9, 1, "ultimate 64 encounter"
 ld_kind #ldtext 12, 11, 12, "megacolour 64 mhz"
 ld_cpu  #ldtext LD_CPUROW, 11, 15, "processor    mhz"
 ld_wait #ldtext 17, 3, 7, "    waiting for the turbo ...     "
-ld_on   #ldtext 17, 3, 13, "   press fire or space to start   "
 ld_no   #ldtext 17, 3, 10, "no 64 mhz yet. ultimate's menu:   "
 ld_set1 #ldtext 18, 3, 15, "u64 specific settings,"
 ld_set2 #ldtext 19, 3, 15, "turbo control: u64 turbo registers"
-ld_none1 #ldtext 18, 3, 0, "                      "
-ld_none2 #ldtext 19, 3, 0, "                                  "
 ld_joy  #ldtext 21, 3, 12, "joystick in port 2: walk and turn"
 ld_keys #ldtext 22, 3, 12, "fire: shoot  space: pause  f1: look"
 ld_pal  #ldtext 24, 36, 11, "pal"

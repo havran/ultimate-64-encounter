@@ -12,7 +12,7 @@ K_DRONE = 4
 K_BURST = 5             ; explosions: the first, the later picture
 K_SMOKE = 6
 VIEWH   = LINES
-TEXTY   = 24            ; first line of a message
+TEXTY   = 24            ; first line of a message in the game
 POOL    = MAXP + 4 + ((SKYP - SPAREP) >> 8)     ; pages: those the pillars leave are for lines with objects
 LASTLINE = 60           ; raster line at which drawing stops, so that the picture is never late
 MAXW    = 63
@@ -50,9 +50,6 @@ PORD    = PHH + SLOTS   ; their order, far to near
 TEXTBUF = PORD + SLOTS  ; the message: characters
         .cerror TEXTBUF + 20 > $ce60, "too many fields"
 COLT    = $0300         ; column of the image for every pixel
-RBP     = $03a0         ; the radar's points: page, pixel, what was there
-RBX     = $03b0
-RBV     = $03c0
 MINE    = $ce60         ; not 0: the line has a pattern of its own
         .cerror MINE + VIEWH > $cf00, "too many lines"
 
@@ -81,7 +78,11 @@ objects ldx #VIEWH - 1
         lda page
         sta ob_free
         jsr message
-        lda #0
+        lda gstate
+        cmp #G_TITLE
+        bne +
+        jsr logo
++       lda #0
         sta ob_n
         sta ob_i
 oo_in   ldx ob_i
@@ -497,7 +498,7 @@ message lda textlen
         sta ob_c
 ms_row  lda ob_c
         clc
-        adc #TEXTY
+        adc msgtop
         tax
         lda MINE,x
         bne +
@@ -564,6 +565,7 @@ ms_char ldy TEXTBUF,x
         rts
 
 textlen .byte 0
+msgtop   .byte TEXTY
 textcol .byte C_WHITE
 fontlo  .for r = 0, r < 7, r += 1
         .byte <(FONT + 37 * r)

@@ -474,7 +474,7 @@ def place(state, obj):
     return hw, left, w, HALF - (h >> 1) + (off if om >= 0 else -off), h, kind
 
 
-def put_objects(state, dl, kinds, lines, objects, text=""):
+def put_objects(state, dl, kinds, lines, objects, text="", title=False):
     """Draw text and objects into the lines, the farthest first, as the C64 does it: where a nearer pillar is in the
     column nothing is drawn; a plain line needs a page of its own (if there are none left, it stays as it is)."""
     owner = [None] * WIDTH
@@ -494,13 +494,21 @@ def put_objects(state, dl, kinds, lines, objects, text=""):
             ours.add(y)
             lines[y] = lines[y][:]
         return True
+    top = TITLETOP if title else TEXTY
     for r in range(16 if text else 0):
-        if claim(TEXTY + r):
+        if claim(top + r):
             for row, x0, colour in ((r - 2, text_x(text) + 1, 0), (r, text_x(text), WHITE)):     # its shadow first
                 for i, ch in enumerate(text if 0 <= row < 14 else ""):
                     for b in range(4):
                         if FONT[ch][row >> 1] & 8 >> b:
-                            lines[TEXTY + r][x0 + 5 * i + b] = DIRECT + colour
+                            lines[top + r][x0 + 5 * i + b] = DIRECT + colour
+    for r in range(30 if title else 0):
+        if claim(LOGOY + r):
+            for row, x0, colour in ((r - 2, LOGOX + 1, 0), (r, LOGOX, None)):
+                if 0 <= row < 28:
+                    for i, dot in enumerate(LOGO[row >> 2]):
+                        if dot:
+                            lines[LOGOY + r][x0 + 2 * i] = lines[LOGOY + r][x0 + 2 * i + 1] = DIRECT + (LOGOCOL[row >> 2] if colour is None else colour)
     placed = sorted(((q[0], i, q) for i, q in enumerate(place(state, o) if o else None for o in objects) if q), key=lambda t: t[:2])
     for hw, _, (_, left, w, top, h, kind) in placed:
         x0, x1 = max(0, left), min(WIDTH, left + w)
@@ -520,6 +528,20 @@ def put_objects(state, dl, kinds, lines, objects, text=""):
 
 # ------------------------------------------------------------ text and the panel
 TEXTY = 24                                # first line of a message in the view: letters of 4 x 7, lines twice
+
+
+TITLETOP, LOGOY, LOGOX = 4, 22, 18         # the title: a message above, big letters of squares 2 pixels x 4 lines
+LOGOCOL = WHITE, WHITE, WHITE, YELLOW, YELLOW, RED, RED
+
+
+def make_logo():
+    """7 rows of 64 squares, 1 = in a letter."""
+    art = dict(E="###### ##.... ##.... #####. ##.... ##.... ######", N="##..## ###.## ###### ##.### ##..## ##..## ##..##",
+               C=".####. ##..## ##.... ##.... ##.... ##..## .####.", O=".####. ##..## ##..## ##..## ##..## ##..## .####.",
+               U="##..## ##..## ##..## ##..## ##..## ##..## .####.", T="###### ..##.. ..##.. ..##.. ..##.. ..##.. ..##..",
+               R="#####. ##..## ##..## #####. ##.##. ##..## ##..##")
+    rows = [".".join(art[c].split()[r] for c in "ENCOUNTER").ljust(64, ".") for r in range(7)]
+    return [[int(c == "#") for c in r] for r in rows]
 
 
 def make_font():
@@ -589,9 +611,9 @@ def make_hud():
     return data
 
 
-def picture(state, tab, drift=0, objects=(), text=""):
+def picture(state, tab, drift=0, objects=(), text="", title=False):
     """The colour of every pixel; tab = table(mood); objects: see place; text: a message
-    in the view."""
+    in the view; title: the big letters too."""
     dl = draw_list(state)
     rows, kinds = patterns(dl)
     lines = [rows[HALF - y if y < HALF else y - HALF + 1] for y in range(LINES)]
@@ -611,12 +633,13 @@ def picture(state, tab, drift=0, objects=(), text=""):
                 if x < WIDTH and row[x] < 4:
                     row[x] = colour
         lines[y] = row
-    put_objects(state, dl, kinds, lines, objects, text)
+    put_objects(state, dl, kinds, lines, objects, text, title)
     return [[tab[y * 128 + c] for c in lines[y]] for y in range(LINES)]
 
 
 SKY = make_sky()
 FONT = make_font()
+LOGO = make_logo()
 IMAGES = make_images()
 
 
@@ -673,6 +696,7 @@ def main(argv):
     put["scene_rows.bin"] = bytes(4 * kind(y) + (y & 3) for y in range(LINES))
     put["scene_font.bin"] = bytes(FONT[c][r] for r in range(7) for c in CHARS)
     put["scene_hud.bin"] = make_hud()
+    put["scene_logo.bin"] = bytes(int("".join(map(str, r[i:i + 8])), 2) for r in LOGO for i in range(0, 64, 8)) + bytes(DIRECT + c for c in LOGOCOL)
     put["scene_rim.bin"] = bytes(radar_half(dy + 1) - 2 for dy in range(RADARY - 1))
     put["scene_atan.bin"] = bytes(int(math.atan(t / 64) * 128 / math.pi + .5) for t in range(65))
     for name, data in put.items():

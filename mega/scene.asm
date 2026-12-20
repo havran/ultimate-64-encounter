@@ -241,7 +241,8 @@ im_to   sta IMG,x
         dex
         cpx #$ff
         bne -
-        jsr newgame
+        jsr newmood
+        jsr totitle
         jsr field
         jsr build
         jsr objects
@@ -362,7 +363,12 @@ control lda #$7f                ; SPACE: pause, or go on
         beq +
         cmp #0
         bne +
-        lda #1
+        lda gstate              ; at the title: start
+        cmp #G_TITLE
+        bne ct_stop
+        jsr newgame
+        jmp +
+ct_stop lda #1
         eor stopped
         sta stopped
         lda #0                  ; the counters start again
@@ -377,12 +383,7 @@ control lda #$7f                ; SPACE: pause, or go on
         beq +
         cmp #0
         bne +
-        ldx mood
-        inx
-        txa
-        and #MOODS - 1
-        sta mood
-        jsr newmood
+        jsr nextmood
 +       lda stopped
         bne ct_x
         lda $dc00
@@ -432,6 +433,11 @@ drifting lda stopped
 dr_x    rts
 
 ; ------------------------------------------------------------ the line tables of a mood
+nextmood ldx mood
+        inx
+        txa
+        and #MOODS - 1
+        sta mood
 newmood lda #$0b                ; dark until the next picture begins
         sta $d011
         lda haspal
@@ -1113,6 +1119,8 @@ oldmoods .binary "scene_old.bin"
         .binary "scene_hud.bin", 69 * 8, 192
         * = CHARSET
         .binary "scene_hud.bin", 0, 69 * 8
+        .include "title.asm"
+        .cerror * > SPAREP, "no room for the title"
         * = SPAREP
         .binary "scene_img.bin", 0, 4096
         * = SKYP + 256 * ROWS
