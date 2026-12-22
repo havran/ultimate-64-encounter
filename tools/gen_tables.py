@@ -13,8 +13,7 @@ import random
 import sys
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# output folder: argv[1], default src (the IDE holds the project sources: generate into a
-# scratch folder and put the files in through the IDE, see CLAUDE.md)
+# output folder: argv[1], default src (python build.py --tables)
 outdir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "src")
 vals = [round(127 * math.sin(2 * math.pi * (i % 256) / 256)) for i in range(320)]
 lines = [

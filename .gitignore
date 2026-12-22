@@ -1,4 +1,4 @@
-# build outputs (X64 IDE keeps builds in memory; exports and tools write here)
+# build outputs
 /build/
 *.prg
 *.d64

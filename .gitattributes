@@ -1,5 +1,6 @@
 * text=auto eol=lf
 *.prg binary
+*.exe binary
 *.bin binary
 *.sid binary
 *.x64chr binary

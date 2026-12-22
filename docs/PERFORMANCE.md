@@ -1,5 +1,7 @@
 # Performance (M1.5): frames per pass, PAL and NTSC
 
+The current baseline (VICE, ue2emu) is the last section; everything before it was measured in X64 IDE.
+
 All numbers are labelled **measured (X64 IDE)** or **estimate**. X64 IDE's embedded C64 is
 not a real machine: re-measure on the C64 Ultimate (the HUD meter below works there too).
 One frame = 19 656 cycles PAL (63 x 312), 17 095 cycles NTSC (65 x 263).
@@ -1573,3 +1575,35 @@ PAL, the same spot (PX 80c1, PZ 82a9, heading 15): 6 MHz radius 7 shows 5 pillar
 - C64 against Python (X64 IDE): draw list, view rows 4-8, combined characters and their flipped
   copies equal in three views: PAL with 4 and 10 combined characters, NTSC with 8 (12 pillars).
 - Build 10765 bytes, 0 errors. The 60 s walk was not repeated: the work per character is the same.
+
+## Baseline after the move to 64tass (2026-12-22)
+
+X64 IDE is no longer used for measuring. From here on compare with this section, not with the X64 IDE tables above:
+same method, but another emulator and not the same way walked. Build 10765 bytes, code as in M2.8. The walks
+(`tools/walk.asm`, `python tools/test_walk.py`) are the 60 s S-curve, 128 ticks up + left, 128 ticks up + right, from
+
+1. the game's start,
+2. X `$7a40` Z `$6b90` heading `$20` (walk 2 of M2.4h),
+3. X `$cec4` Z `$96a1` heading `$b7` (the heavy scene of M2.4h).
+
+Measured (VICE 3.10 x64sc), 1 MHz, half rate, 60 windows of 50 ticks:
+
+| Walk | System | PASS/S min | mean | frames a pass |
+|---|---|---|---|---|
+| 1 | PAL | 25 | 25.02 | 1: 2 (start), 2: 1499 |
+| 2 | PAL | 23 | 24.98 | 1: 2, 2: 1493, 3: 4 |
+| 3 | PAL | 21 | 24.88 | 1: 2, 2: 1475, 3: 16 |
+| 1 | NTSC | 23 | 29.80 | 1: 2, 2: 1760, 3: 26 |
+| 2 | NTSC | 26 | 29.90 | 1: 2, 2: 1778, 3: 14 |
+| 3 | NTSC | 22 | 29.60 | 1: 2, 2: 1729, 3: 40, 4: 5 |
+
+Measured (ue2emu 0.8.0), 6 MHz, full rate, view radius 7: all three walks 50 in every window; PAL 3000 passes of 1 frame,
+NTSC 2401 of 1 and 599 of 2 (the pass after a tick-less frame).
+
+- X64 IDE had for walk 1 (M2.7): PAL min 22, mean 24.95, six passes of 3 frames; NTSC min 25, mean 29.8, 28 of them. The
+  means agree; the slow stretches lie elsewhere, as the way walked depends on the timing.
+- Repeated runs in VICE gave the same numbers.
+- Not measured here: cycles of the single parts, 12 to 64 MHz, the real Ultimate.
+
+Picture (measured, ue2emu, `python tools/test_view.py`): 24 stops each on PAL and NTSC at 1 and 6 MHz, up to 12 pillars, all
+bytes equal to `tools/view_ref.py`.

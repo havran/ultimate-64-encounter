@@ -14,32 +14,47 @@ Not affiliated with the original game or its authors.
 
 ## Status
 
-Milestone 0: a test bed with raster splits (sky, ground, HUD) and a ring of pillars that turns
-with the joystick. See [PLAN.md](PLAN.md) for what comes next.
+Milestone 2, the renderer: you can walk through the pillar field, with collisions, on PAL and NTSC, at 25 / 30
+pictures a second on a stock C64 and 50 with the C64 Ultimate's turbo. No enemies, shots or sound yet. See
+[PLAN.md](PLAN.md) for what comes next. The branch `megacolour` has a separate game for the
+C64 Ultimate at 64 MHz.
 
 ## Build and run
 
-The project is made for **[X64 IDE](https://x64ide.com)** 1.2.1.
+You need Python 3 and [64tass](https://tass64.sourceforge.net/) (included for Windows; Debian: `apt install 64tass`).
 
-1. Open `ultimate-64-encounter.x64proj` in X64 IDE.
-2. **Run > Run** (F5) builds target `main` and runs it on the IDE's C64 (launch profile
-   `launch`).
-3. Joystick in port 2: left/right turn, fire flashes the border. In X64 IDE the keyboard
-   joystick is set in **Settings > C64 > Joysticks** (Numpad, or Arrows + Ctrl).
+```
+python build.py
+```
 
-The PRG loads at `$0801` and starts with `RUN` (BASIC stub `10 SYS2061`). It runs on PAL and
-NTSC machines at the same game speed; the title row shows which one it found. In X64 IDE, the
-launch profile `PAL C64` is the default and `NTSC C64` tests the other standard.
+This writes `build/encounter.prg`. It loads at `$0801` and starts with `RUN`: open it in VICE, copy it to a real
+machine, or send it to an Ultimate on your network with `python tools/upload.py --ip <address>`.
+Joystick in port 2: left / right turn, up / down move, fire flashes the border. F1 changes the
+frame rate, F3 the turbo speed.
+
+## Tests
+
+| Command | What | Needs |
+| --- | --- | --- |
+| `python tools/test_view.py` | the picture equals the Python reference, PAL and NTSC, 1 and 6 MHz | ue2emu |
+| `python tools/test_walk.py` | frame rate on three scripted walks at 1 MHz | VICE 3.10 |
+| `python tools/test_walk.py --turbo` | the same at 6 MHz | ue2emu |
+
+Set `UE2EMU_DIR` and `VICE_DIR` to the emulators' folders if they are not found.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `ultimate-64-encounter.x64proj` | X64 IDE project manifest (build target, settings) |
+| `build.py`, `build.asm` | the build: start address and `main.asm` |
 | `main.asm` | entry point, main loop |
-| `src/` | IRQ, input, view renderer, HUD, tables |
-| `docs/` | design notes |
+| `src/` | IRQ, input, world, collision, view renderer, HUD, tables |
+| `tools/` | table generators, Python references, tests, upload, 64tass |
+| `docs/` | design, memory map, performance |
+| `ultimate-64-encounter.x64proj` | optional: opens the project in [X64 IDE](https://x64ide.com) |
 
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
+
+`tools/64tass` is 64tass 1.60, under its own licences (see the files there).

@@ -2,14 +2,14 @@
 
 ## What this is
 A first-person shooter in the gameplay style of *Encounter* (C64, 1983), written from scratch
-in **6502 assembly** for **X64 IDE**. Runs on a stock PAL or NTSC C64; the C64 Ultimate's turbo, second
+in **6502 assembly** (64tass). Runs on a stock PAL or NTSC C64; the C64 Ultimate's turbo, second
 SID and Command Interface are optional extras. Design in `docs/DESIGN.md`, plan and
 architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, public, MIT.
 
 ## Working rules
 - Reply in the user's language (Slovak or English). Code, comments, commit messages and docs in
   **English**. Be concise; say plainly what is verified and what is assumed.
-- Label every number: **measured (X64 IDE / real Ultimate)** or **estimate**. Do not claim
+- Label every number: **measured (VICE / ue2emu / real Ultimate)** or **estimate**. Do not claim
   something ran or looked right unless it was checked.
 - **Originality**: the game is our own. Never copy code, graphics, sound, levels or names from
   the original game or from remakes (github.com/air/encounter has no licence: reference for
@@ -18,43 +18,40 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
 - Secrets: the Ultimate's network password is `ULTIMATE_PASSWORD` in the environment or in
   `E:\Retro Gaming\_commodore64_\_ultimate_64_development_\.env`. Never print or commit it.
 
-## X64 IDE project
-- `ultimate-64-encounter.x64proj` is the native manifest; sources are the files beside it. The
-  IDE rewrites the manifest when the developer saves: do not hand-edit it while the IDE has the
-  project open. New source files: create them on disk, then in the IDE right-click > Include in
-  Project and Save Project (or add them through the MCP `file_create` tool).
-- One build target `main`: PRG, origin `$0801`, root `main.asm`, entry symbol `start`. The
-  entry symbol must stay set: without it the IDE starts at `$0801` (the BASIC stub bytes), hits
-  `BRK` and the C64 shows `READY.`
-- Run (F5) follows the active launch profile `launch` (PAL C64). `launch-2` runs the same
-  target on an NTSC C64. The first launch after switching between them is often refused
-  ("host result -7", measured); running again works.
+## Build and test
+- `python build.py` (Windows and Linux) assembles `build.asm` (start address + `main.asm`) with 64tass to
+  `build/encounter.prg` and `.lbl`, and the three test walks. `--tables` makes `src/*.inc` again first.
+  Windows uses `tools/64tass` (1.60), Linux the 64tass on the PATH (not tried yet for this project).
+- No option `-a`: `draw_texts` converts plain ASCII itself; with `-a` the HUD letters come out reversed.
+- `python tools/test_view.py [--pictures <folder>]` (under a minute, ue2emu): the picture against
+  `tools/view_ref.py`, byte for byte, at 24 stops on PAL and NTSC, 1 MHz and 6 MHz. Run it after every
+  change of the code; after a change of the picture change `view_ref.py` first.
+- `python tools/test_walk.py` (10 seconds, VICE): frame rate at 1 MHz on three scripted 60 s walks, PAL and NTSC.
+  `--turbo` (over a minute, ue2emu): the same at 6 MHz. Baseline: end of `docs/PERFORMANCE.md`.
+- `tools/emu.py` starts and stops the tests' own emulators on free ports. It finds them in `_emulators_`;
+  `UE2EMU_DIR` and `VICE_DIR` override that.
+- `python tools/upload.py [--ip ...] [prg]` runs the game on the real Ultimate. Only when the user asks.
+
+## X64 IDE (optional)
+Used up to M2.8; since 2026-12-22 the project is built and tested without it. It still opens
+`ultimate-64-encounter.x64proj` (target `main`, entry symbol `start`, PAL and NTSC launch profiles), which is handy for its
+debugger. Only as long as the sources stay in the common dialect (no `.if`, macros or sections of
+64tass in `main.asm` and `src/`); drop that rule when it gets in the way. New files must be added to its project by hand.
+Its `.text` collapses runs of spaces into one. Edit the files on disk, not in the IDE's memory.
 
 ## PAL / NTSC (required)
-- Every feature must work on PAL and NTSC. Test both profiles before calling a change done.
+- Every feature must work on PAL and NTSC. Test both before calling a change done.
 - Game logic runs 50 ticks a second on both (`logic_tick` in `src/video.asm`): count speeds
   and timers in logic ticks, never in frames.
 - Raster IRQ lines below 262. Cycle-exact code must allow 63 (PAL) and 65 (NTSC) cycles a line.
-- Assembler: X64 IDE native dialect. `.include "src/..."` paths are relative to the project root.
-  `.text` collapses runs of spaces into one (measured): use separate text entries for columns.
-- The IDE builds in memory; exports (PRG/D64) need an activated licence.
-- MCP: `x64-mcp.exe` is registered for the user and in `.mcp.json`. `help_search` /
-  `help_read` work offline; project, build and run tools need pairing (IDE status bar: MCP >
-  Pair, the user gives the code; the grant lasts some hours). With it: `run`, `frame_capture`
-  to see the C64 picture, `input_sequence` for joystick/keys. Source edits go through
-  `edit_preview` + `edit_apply` (the user allows them in the IDE); they stay unsaved until the
-  project is saved in the IDE (File > Save Project).
-- The keyboard joystick in the IDE is set to Arrows + Ctrl on port 2 (user setting).
+- `.include "src/..."` paths are relative to the project root (`-I .`).
 
 ## Test machines (in this order)
-1. **X64 IDE** (VICE inside): daily build and test, PAL and NTSC, through MCP.
-2. **ue2emu**: an emulator of the Ultimate 64-II running the real firmware 3.15a. Use it for the
-   whole PRG through the Ultimate's REST API, turbo, REU, Command Interface. Results are
-   **measured (ue2emu)**, not hardware; it runs about 2.5x slower than real time (measured in
-   c64hover), so do not take frame timing from it.
-3. **Real Ultimate 64-II** (firmware 3.15a): the user watches and reports. X64 IDE already
-   knows it as a C64U device (`c64u_devices`, default device, label `Ultimate-64-II-7AEF66`).
-   It is the user's machine: do not run, stop or restore it on it without the user's request.
+1. **VICE** (`_emulators_\GTK3VICE-3.10-win64\bin\x64sc.exe`): 1 MHz timing, PAL and NTSC, no turbo. Never run it
+   without `-limitcycles`.
+2. **ue2emu**: an emulator of the Ultimate 64-II running the real firmware 3.15a. Pictures, joystick, turbo,
+   REU, Command Interface, through the Ultimate's REST API. Results are **measured (ue2emu)**, not hardware.
+3. **Real Ultimate 64-II** (firmware 3.15a): the user watches and reports. It is the user's machine: do not run, stop or restore it on it without the user's request.
 
 ## ue2emu (Ultimate 64-II emulator)
 - Folder `EMU` = `E:\Retro Gaming\_commodore64_\_emulators_\ue2emu-0.8.0-windows-x86_64`.
@@ -84,11 +81,7 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
   `joy 2 up+fire 500`, `joy-hold 2 right` / `joy-release 2` (directions joined by `+`, so a
   true diagonal is possible here, unlike X64 IDE's `input_sequence`), `key <name> [ms]`,
   `type <text>`, `monitor m 0400 040f`, `quit`.
-- The PRG to send comes from X64 IDE: File > Save Program (licensed export). The IDE's
-  build exists only in memory otherwise.
-- Not tried yet: adding the ue2emu instance to X64 IDE as a C64U device by address
-  (`127.0.0.1:8091`) to use Run on C64U against it, and the `ue2-mcp.exe` MCP server from this
-  project.
+- `tools/emu.py` does all of this for the tests (class `Ultimate`).
 
 ## Memory map (M2.8; full list in `docs/MEMORY.md` and the comment at the top of `main.asm`)
 - `$01 = $35` (BASIC and KERNAL out), own vectors at `$fffa-$ffff`. **VIC bank 3**
@@ -111,8 +104,7 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
   rest of `$b7-$df` is free.
 - Frame rate (`src/pace.asm`): a stock C64 shows a new picture every 2 frames (25 / 30 fps), with
   turbo (6 MHz, found by measuring the CPU speed) every frame. F1 toggles the pace, F3 steps
-  through the speeds measured at start (1, 6, 12, 24, 48, 64 MHz; X64 IDE delivers only 1 and 6).
+  through the speeds measured at start (1, 6, 12, 24, 48, 64 MHz).
   View radius: 4 cells at 1 MHz, 7 with turbo (`view_r`, set in `build_view`).
-  The joystick is sampled in `irq_hud`, one sample per logic tick. The project machine is C64
-  Ultimate with turbo optional; to test the stock path in X64 IDE set turbo to "Not used" there.
+  The joystick is sampled in `irq_hud`, one sample per logic tick.
 - Symbols are case-insensitive in the assembler: a constant may not share a name with a label.

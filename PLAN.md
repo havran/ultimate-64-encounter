@@ -2,24 +2,17 @@
 
 Game design: [docs/DESIGN.md](docs/DESIGN.md). Status words used below: **done**, **next**,
 **planned**. Every performance number in this file is an **estimate** until it is measured
-(in X64 IDE's C64 or on the real Ultimate) and the measurement is written next to it.
+(in an emulator or on the real Ultimate) and the measurement is written next to it.
 
 ## Tooling
 
-- **X64 IDE 1.2.1** (`E:\Retro Gaming\_commodore64_\_development_\X64 IDE`). The project is
-  `ultimate-64-encounter.x64proj`: a native manifest, with the sources as plain files beside it.
-  Open it, Build (target `main`), Run (F5). The IDE keeps builds in memory; File > Export makes
-  a PRG/D64 (needs an activated licence).
-- **Assembler**: X64 IDE's native 6502 assembler (labels with `:`, `NAME = value`, `.byte`,
-  `.word`, `.text`, `.fill`, `.include`). Kick Assembler compatibility mode exists but is not used.
-- **MCP**: `.mcp.json` registers X64 IDE's `x64-mcp.exe`. Its offline help works without the
-  IDE; build/run/read-project tools need pairing (status bar MCP > Pair), which needs an
-  activated licence. MCP edits stay in the IDE's memory: only the developer saves the project
-  (File > Save Project); there is no save tool, by design.
-- **ue2emu** (Ultimate 64-II emulator with the real firmware) for REST, turbo and REU tests;
-  see CLAUDE.md. Not used for frame timing (it runs slower than real time).
-- **Real hardware**: C64 Ultimate on the LAN, via its REST API (as in ultimate-64-hover).
-  An upload script comes with M2.
+- **Build**: `python build.py`, 64tass. Commands and tests: CLAUDE.md, "Build and test". Up to M2.8 the
+  project was built and measured in X64 IDE; moved on 2026-12-22, because it has no build or export that a script can
+  use and its C64 stops at 6 MHz. The first 64tass build has the size of the IDE's last one (10765 bytes).
+- **VICE** for the frame rate at 1 MHz (`tools/test_walk.py`).
+- **ue2emu** (Ultimate 64-II emulator with the real firmware) for the picture (`tools/test_view.py`), REST,
+  turbo and REU.
+- **Real hardware**: C64 Ultimate on the LAN, via its REST API (`tools/upload.py`).
 - **Python references** in `tools/`: `gen_tables.py` (generated tables), `pillar_map.py`,
   `view_ref.py`, `collide_ref.py` reproduce the 6502 integer maths exactly and are the test
   oracles.
@@ -29,7 +22,7 @@ Game design: [docs/DESIGN.md](docs/DESIGN.md). Status words used below: **done**
 - Baseline: **stock C64, PAL and NTSC, 1 MHz, joystick in port 2**. Must be fully playable on
   both video standards.
 - Enhanced: **C64 Ultimate** with turbo (optional), second SID (optional), Command Interface
-  (optional). X64 IDE's C64 emulates turbo up to 6 MHz; higher speeds only on the real Ultimate.
+  (optional). ue2emu and the real Ultimate have all speeds up to 64 MHz.
 
 ### PAL / NTSC
 - `src/video.asm` detects the standard at start from the last raster line (PAL 312 lines,
@@ -43,7 +36,6 @@ Game design: [docs/DESIGN.md](docs/DESIGN.md). Status words used below: **done**
   is the same on both.
 - Still to handle when they appear: cycle-exact raster code (63 cycles a line PAL, 65 NTSC),
   the CPU budget per frame (about 18% less time per frame on NTSC, estimate), music tempo.
-- X64 IDE launch profiles: `launch` (PAL C64, the F5 default) and `launch-2` (NTSC C64).
 
 ## Architecture
 
@@ -166,7 +158,8 @@ Done so far: 1, 2, 3, 3b-3h, 5 and the pillar spacing (checkerboard cells), 4, 7
 6. Upload script and a first run on the real Ultimate; read the frame meter there.
    First run done 2026-12-19 (commit b68e9fa, X64 IDE Run on C64U, PAL, turbo off): runs
    fine, PASS/S 50, no glitch at the horizon charset switch (observed by the user on the
-   real Ultimate 64-II, firmware 3.15a). Upload script still to do.
+   real Ultimate 64-II, firmware 3.15a). Upload script: `tools/upload.py` (2026-12-22, not run yet
+   for this game).
 
 7. Longer view with turbo (asked for by the user 2026-12-19, after item 4): view radius 7 cells
    (about 1800 units) instead of 4 when turbo is on; the 16x16 cell ring allows no more. Stock
