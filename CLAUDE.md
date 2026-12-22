@@ -21,14 +21,14 @@ architecture in `PLAN.md`. Repository: github.com/havran/ultimate-64-encounter, 
 ## Build and test
 - `python build.py` (Windows and Linux) assembles `build.asm` (start address + `main.asm`) with 64tass to
   `build/encounter.prg` and `.lbl`, and the three test walks. `--tables` makes `src/*.inc` again first.
-  Windows uses `tools/64tass` (1.60), Linux the 64tass on the PATH (not tried yet for this project).
+  Windows uses `tools/64tass` (1.60), Linux the 64tass on the PATH (Debian 13: 1.59): the same PRG, byte for byte.
 - No option `-a`: `draw_texts` converts plain ASCII itself; with `-a` the HUD letters come out reversed.
 - `python tools/test_view.py [--pictures <folder>]` (under a minute, ue2emu): the picture against
   `tools/view_ref.py`, byte for byte, at 24 stops on PAL and NTSC, 1 MHz and 6 MHz. Run it after every
   change of the code; after a change of the picture change `view_ref.py` first.
 - `python tools/test_walk.py` (10 seconds, VICE): frame rate at 1 MHz on three scripted 60 s walks, PAL and NTSC.
   `--turbo` (over a minute, ue2emu): the same at 6 MHz. Baseline: end of `docs/PERFORMANCE.md`.
-- `tools/emu.py` starts and stops the tests' own emulators on free ports. It finds them in `_emulators_`;
+- `tools/emu.py` starts and stops the tests' own emulators on free ports. It finds them in `_emulators_` or, on `c64-dev`, in `/opt`;
   `UE2EMU_DIR` and `VICE_DIR` override that.
 - `python tools/upload.py [--ip ...] [prg]` runs the game on the real Ultimate. Only when the user asks.
 
@@ -82,6 +82,11 @@ Its `.text` collapses runs of spaces into one. Edit the files on disk, not in th
   true diagonal is possible here, unlike X64 IDE's `input_sequence`), `key <name> [ms]`,
   `type <text>`, `monitor m 0400 040f`, `quit`.
 - `tools/emu.py` does all of this for the tests (class `Ultimate`).
+
+## Linux machine (VM `c64-dev`, 192.168.1.231)
+The project is in `/srv/c64/encounter`, the guide to the tools in `/srv/c64/CLAUDE.md` (it wins on what is allowed there).
+Build and tests are the same commands with `python3`. At most 6 emulators at once there: do not run
+`test_view.py` (4) and `test_walk.py` (6) at the same time.
 
 ## Memory map (M2.8; full list in `docs/MEMORY.md` and the comment at the top of `main.asm`)
 - `$01 = $35` (BASIC and KERNAL out), own vectors at `$fffa-$ffff`. **VIC bank 3**

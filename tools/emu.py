@@ -1,8 +1,9 @@
 """The two emulators of the tests. Every instance is our own: started here, on free ports of
 127.0.0.1, and stopped here. A ue2emu or VICE that the user runs is not touched.
 
-The folders are looked for in `_emulators_` beside one of the folders above the project; the
-environment variables UE2EMU_DIR and VICE_DIR (the folder with x64sc) override that.
+The folders are looked for in `_emulators_` beside one of the folders above the project, then where
+the Linux machine c64-dev has them (/opt); the environment variables UE2EMU_DIR and VICE_DIR (the
+folder with x64sc) override that.
 """
 import glob
 import os
@@ -19,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = ".exe" if os.name == "nt" else ""
 
 
-def find(variable, pattern, program):
+def find(variable, pattern, program, linux):
     if os.environ.get(variable):
         return os.environ[variable]
     folder = ROOT
@@ -28,6 +29,8 @@ def find(variable, pattern, program):
         for hit in sorted(glob.glob(os.path.join(glob.escape(folder), "_emulators_", pattern)), reverse=True):
             if os.path.exists(os.path.join(hit, program)):
                 return hit
+    if os.path.exists(os.path.join(linux, program)):
+        return linux
     raise SystemExit("%s not found: set %s" % (program, variable))
 
 
@@ -57,18 +60,22 @@ class Ultimate:
     """A headless ue2emu with a copy of the flash file, so no setting reaches the user's own."""
 
     def __init__(self, ntsc=False, turbo=False):
-        folder = find("UE2EMU_DIR", "ue2emu-*", "ue2emu" + EXE)
+        folder = find("UE2EMU_DIR", "ue2emu-*", "ue2emu" + EXE, "/opt/ue2emu/current")
+        firmware = os.path.join(folder, "firmware")
+        if not os.path.exists(firmware):                    # c64-dev: beside the program's folder
+            firmware = "/opt/ue2emu/firmware"
         self.tmp = tempfile.mkdtemp(prefix="encounter_ue2emu_")
         self.process = None
         try:
-            flash = shutil.copy(os.path.join(folder, "flash.bin"), self.tmp)
+            flash = next(f for f in (os.path.join(d, "flash.bin") for d in (folder, firmware)) if os.path.exists(f))
+            flash = shutil.copy(flash, self.tmp)
             rest, control = free_port(), free_port()
             self.url = "http://127.0.0.1:%d/v1/" % rest
             self.process = subprocess.Popen(
-                [os.path.join(folder, "ue2emu" + EXE), "run", "--firmware", "firmware/update.ue2",
-                 "--flash", flash, "--roms", "firmware/roms", "--net", "user",
+                [os.path.join(folder, "ue2emu" + EXE), "run", "--firmware", os.path.join(firmware, "update.ue2"),
+                 "--flash", flash, "--roms", os.path.join(firmware, "roms"), "--net", "user",
                  "--hostfwd", "tcp:127.0.0.1:%d:80" % rest, "--control", "127.0.0.1:%d" % control, "--headless"],
-                cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                cwd=self.tmp, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.stream = connect(control, self.process).makefile("rw", newline="\n")
             self.boot()
             self.config("System Mode", "NTSC" if ntsc else "PAL")
@@ -114,7 +121,12 @@ class Ultimate:
             self.ask("POST", "runners:run_prg", f.read())
 
     def read(self, address, count=1):
-        return self.ask("GET", "machine:readmem?address=%04x&length=%d" % (address, count))
+        for left in (3, 2, 1, 0):       # now and then a request is never answered: ask again
+            try:
+                return self.ask("GET", "machine:readmem?address=%04x&length=%d" % (address, count), timeout=5)
+            except TimeoutError:
+                if not left:
+                    raise
 
     def cmd(self, line):
         self.stream.write(line + "\n")
@@ -131,11 +143,11 @@ class Vice:
     """x64sc in warp mode, driven through its binary monitor."""
 
     def __init__(self, prg, ntsc=False, cycles=150000000):
-        folder = find("VICE_DIR", os.path.join("*VICE*", "bin"), "x64sc" + EXE)
+        folder = find("VICE_DIR", os.path.join("*VICE*", "bin"), "x64sc" + EXE, "/opt/vice-mcp/current/bin")
         port = free_port()
         self.process = subprocess.Popen(
-            [os.path.join(folder, "x64sc" + EXE), "-default", "-ntsc" if ntsc else "-pal", "-warp", "-minimized",
-             "-sounddev", "dummy", "-binarymonitor", "-binarymonitoraddress", "ip4://127.0.0.1:%d" % port,
+            [os.path.join(folder, "x64sc" + EXE), "-default", "-ntsc" if ntsc else "-pal", "-warp",
+             *(["-minimized"] if os.name == "nt" else []), "-sounddev", "dummy", "-binarymonitor", "-binarymonitoraddress", "ip4://127.0.0.1:%d" % port,
              "-limitcycles", str(cycles), "-autostartprgmode", "1", prg],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:

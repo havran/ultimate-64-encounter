@@ -1607,3 +1607,7 @@ NTSC 2401 of 1 and 599 of 2 (the pass after a tick-less frame).
 
 Picture (measured, ue2emu, `python tools/test_view.py`): 24 stops each on PAL and NTSC at 1 and 6 MHz, up to 12 pillars, all
 bytes equal to `tools/view_ref.py`.
+
+Reference corrected (2026-12-22): `tools/view_ref.py` drew a pillar at the far edge that is not there, when one more than 2048 units
+behind the player wrapped in 16 bits (radius 7 only). Found by `test_view.py` on NTSC at 6 MHz, X `$7d2e` Z `$89f1`
+heading `$e8`. The C64 was right: its arc cull drops such pillars.

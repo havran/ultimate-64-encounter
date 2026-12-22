@@ -158,8 +158,8 @@ Done so far: 1, 2, 3, 3b-3h, 5 and the pillar spacing (checkerboard cells), 4, 7
 6. Upload script and a first run on the real Ultimate; read the frame meter there.
    First run done 2026-12-19 (commit b68e9fa, X64 IDE Run on C64U, PAL, turbo off): runs
    fine, PASS/S 50, no glitch at the horizon charset switch (observed by the user on the
-   real Ultimate 64-II, firmware 3.15a). Upload script: `tools/upload.py` (2026-12-22, not run yet
-   for this game).
+   real Ultimate 64-II, firmware 3.15a). Upload script: `tools/upload.py`; the 64tass build was sent
+   with it on 2026-12-22 (accepted; how it looks: not reported yet).
 
 7. Longer view with turbo (asked for by the user 2026-12-19, after item 4): view radius 7 cells
    (about 1800 units) instead of 4 when turbo is on; the 16x16 cell ring allows no more. Stock
@@ -175,6 +175,12 @@ Done so far: 1, 2, 3, 3b-3h, 5 and the pillar spacing (checkerboard cells), 4, 7
    measured.
    Fixed the same day (M2.8): holes where far pillars overlap, seen by the user on the real
    Ultimate. The 7 spare characters a picture ran out in about 3 % of random views; now 32 / 31.
+
+## Ideas
+
+- Far pillars pop up at the edge of the view (7 cells with turbo). `megacolour` has 9 cells, mist on the horizon, and
+  pillars that rise out of it in the last cell; the user finds that better (2026-12-22). Here 9 cells need a bigger
+  ring than 16 x 16; mist or rising pillars at 7 cells might be enough. Not tried, cost not measured.
 
 ## Open questions
 

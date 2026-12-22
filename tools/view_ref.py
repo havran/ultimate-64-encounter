@@ -278,6 +278,10 @@ def build_view(pxh, pxl, pzh, pzl, heading, pxf=0, pzf=0, hf=0, base=None, radiu
             p = pillar_at(cx, cz)
             if p is None:
                 continue
+            # A pillar more than 2048 units behind the player wraps to a large positive 16 bit depth in
+            # project(); on the C64 the arc cull (src/cullarc.inc) has dropped it before that.
+            if pillar_terms(rx - R, rz - R, p[0], p[1], heading)[0] < player_terms(pxl, pxf, pzl, pzf, heading)[0]:
+                continue
             res = project(rx - R, rz - R, p[0], p[1], pxl, pxf, pzl, pzf, heading, hf)
             if res is None:
                 continue
